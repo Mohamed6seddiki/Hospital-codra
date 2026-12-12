@@ -24,6 +24,7 @@ function rebuild(): void {
   const tx = db.transaction(() => {
     // Truncate projections (keep the log, keys, and event queue).
     db.exec(`
+      DELETE FROM referrals;
       DELETE FROM results;
       DELETE FROM orders;
       DELETE FROM beds;
@@ -80,6 +81,12 @@ function rebuild(): void {
         case 'LabResultVerified':
           db.prepare(`UPDATE results SET verifier_id = ?, status = 'verified' WHERE result_id = ?`).run(p.verifier_id, p.result_id);
           db.prepare(`UPDATE orders SET status = 'verified' WHERE order_id = ?`).run(p.order_id);
+          break;
+        case 'Referral':
+          db.prepare(
+            `INSERT OR IGNORE INTO referrals (referral_id, patient_id, destination, reason, attached_result_ids)
+             VALUES (?, ?, ?, ?, ?)`,
+          ).run(p.referral_id, row.patient_id, p.target_org_id, p.summary ?? null, JSON.stringify(p.attached_result_ids ?? []));
           break;
         default:
           break; // Referral, Audit, LOCAL_ONLY, and other types don't project.

@@ -104,7 +104,7 @@ function snapshot(db: TestEnv['db']) {
     beds: db.prepare('SELECT bed_id, ward_id, status, encounter_id FROM beds ORDER BY bed_id').all(),
     orders: db.prepare('SELECT order_id, patient_id, status FROM orders ORDER BY order_id').all(),
     results: db.prepare('SELECT result_id, order_id, status, verifier_id FROM results ORDER BY result_id').all(),
-    // Referrals live in the SHARE chain (no projection table).
+    referrals: db.prepare('SELECT referral_id, patient_id, destination, reason, attached_result_ids FROM referrals ORDER BY referral_id').all(),
     referralEntries: db.prepare(`SELECT entry_id FROM log_entries WHERE type = 'Referral' ORDER BY seq`).all(),
   };
 }
@@ -112,6 +112,7 @@ function snapshot(db: TestEnv['db']) {
 /** Inline rebuild (mirrors src/db/rebuild.ts logic against the real schema). */
 function rebuildProjections(db: TestEnv['db']): void {
   db.exec(`
+    DELETE FROM referrals;
     DELETE FROM results;
     DELETE FROM orders;
     DELETE FROM beds;
@@ -156,6 +157,10 @@ function rebuildProjections(db: TestEnv['db']): void {
       case 'LabResultVerified':
         db.prepare(`UPDATE results SET verifier_id = ?, status = 'verified' WHERE result_id = ?`).run(p.verifier_id, p.result_id);
         db.prepare(`UPDATE orders SET status = 'verified' WHERE order_id = ?`).run(p.order_id);
+        break;
+      case 'Referral':
+        db.prepare(`INSERT OR IGNORE INTO referrals (referral_id, patient_id, destination, reason, attached_result_ids) VALUES (?, ?, ?, ?, ?)`)
+          .run(p.referral_id, row.patient_id, p.target_org_id, p.summary ?? null, JSON.stringify(p.attached_result_ids ?? []));
         break;
       default:
         break; // Referral, Audit, etc. don't project.

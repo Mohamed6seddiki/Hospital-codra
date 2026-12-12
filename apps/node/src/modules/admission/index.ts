@@ -267,6 +267,12 @@ export function createReferral(
     author_org_id: orgId,
   };
 
+  // Projection row for the printable transfer summary.
+  db.prepare(
+    `INSERT INTO referrals (referral_id, patient_id, destination, reason, attached_result_ids)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(referralId, input.patient_id, input.target_org_id, input.summary ?? null, JSON.stringify(input.attached_result_ids));
+
   // Append to the SHARE chain (SHAREABLE, status=LOCAL).
   const entry = appendEntry(db, signingKeyPem, {
     chainId: 'SHARE',

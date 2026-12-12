@@ -127,7 +127,14 @@ export function buildAdmissionRouter(ctx: NodeContext): Router {
       | { referral_id: string; patient_id: string; destination: string; reason: string; attached_result_ids: string }
       | undefined;
     if (!referral) return res.status(404).json({ error: 'not found' });
-    const entryId = (ctx.db.prepare('SELECT entry_id FROM log_entries WHERE type = ? AND payload LIKE ? ORDER BY seq DESC LIMIT 1').get('ReferralCreated', `%"referral_id":"${referral.referral_id}"%`) as { entry_id: string } | undefined)?.entry_id ?? '';
+    const entryId = (ctx.db.prepare(`
+      SELECT le.entry_id
+      FROM log_entries le
+      JOIN entry_payloads ep ON ep.entry_id = le.entry_id
+      WHERE le.type = ? AND ep.payload_json LIKE ?
+      ORDER BY le.seq DESC
+      LIMIT 1
+    `).get('Referral', `%"referral_id":"${referral.referral_id}"%`) as { entry_id: string } | undefined)?.entry_id ?? '';
     res.json(buildPrintableTransferSummary(referral.referral_id, entryId, {
       patient_id: referral.patient_id,
       target_org_id: referral.destination,

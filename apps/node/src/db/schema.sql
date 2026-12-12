@@ -177,6 +177,14 @@ CREATE TABLE IF NOT EXISTS schedules (
                      CHECK (status IN ('scheduled', 'ready', 'completed', 'cancelled'))
 );
 
+CREATE TABLE IF NOT EXISTS referrals (
+    referral_id         TEXT PRIMARY KEY,
+    patient_id          TEXT NOT NULL REFERENCES patients(patient_id),
+    destination         TEXT NOT NULL,
+    reason              TEXT,
+    attached_result_ids TEXT NOT NULL DEFAULT '[]'
+);
+
 -- ============================================================
 -- LOCAL: auth & care relationships
 -- ============================================================
