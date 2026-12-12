@@ -85,7 +85,7 @@ Open http://localhost:5173. Sign in with one of the [development accounts](#synt
 To see Hospital B's screens too, start another web server pointed at it (PowerShell, from the repository root), then open http://localhost:5174:
 
 ```powershell
-cd apps/web; $env:NODE_URL = 'http://localhost:3001'; npx vite --port 5174
+cd apps/web; $env:NODE_URL = 'http://localhost:3001'; npx vite --port 5174 --bypass-lock
 ```
 
 `dev:web` listens on your network, not only on your machine. Use it on a trusted network.
