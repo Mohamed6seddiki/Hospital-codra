@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { --edge-w: 4px; }
+html { font-size: 16px; }
+html.hc { --edge-w: 6px; }
+html.hc .text-slate-soft { color: #0F1E22; }
+body { background: #F2F6F6; color: #17282D; font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 3px solid #0B5A63; outline-offset: 2px; }
+
+/* Trust Edge: the one stylised element. The edge is the agreement state. */
+.edge { position: relative; padding-left: calc(var(--edge-w) + 14px); }
+.edge::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: var(--edge-w); }
+.edge-final::before { background: #0B5A63; }
+.edge-pending::before { background: repeating-linear-gradient(to bottom, #0B5A63 0 6px, transparent 6px 10px); background-size: 100% 10px; }
+.edge-held::before { background: #A86400; }
+.edge-held::after { content: ''; position: absolute; left: 0; top: 14px; width: 12px; height: 12px; background: #A86400; border-radius: 0 6px 6px 0; }
+.edge-stale::before { background: repeating-linear-gradient(135deg, #8A9A9E 0 3px, transparent 3px 6px); }
+.edge-disputed::before { background: linear-gradient(to bottom, #B3261E 50%, #17282D 50%); }
+.edge-local::before { background: #8A9A9E; width: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .edge-pending::before { animation: march 1.6s linear infinite; }
+}
+@keyframes march { to { background-position-y: 10px; } }
+
+.chip-pattern { display: inline-block; width: 4px; height: 16px; flex: none; position: relative; }
+.chip-pattern.edge-pending { background: repeating-linear-gradient(to bottom, #0B5A63 0 3px, transparent 3px 5px); }
+.chip-pattern.edge-final { background: #0B5A63; }
+.chip-pattern.edge-held { background: #A86400; }
+.chip-pattern.edge-stale { background: repeating-linear-gradient(135deg, #8A9A9E 0 2px, transparent 2px 4px); }
+.chip-pattern.edge-disputed { background: linear-gradient(to bottom, #B3261E 50%, #17282D 50%); }
+.chip-pattern.edge-local { background: #8A9A9E; width: 2px; }
+
+@keyframes slidein { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) { .toast-in { animation: slidein 150ms ease-out; } }
+@keyframes fadeout { 0%,80% { opacity: 1; } 100% { opacity: 0; } }
+
+.tbl { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 22px; }
+.tbl th { text-align: left; font-weight: 700; padding: 10px 12px; border-bottom: 2px solid #E3ECEC; color: #4A5E64; font-size: 14px; }
+.tbl td { padding: 10px 12px; border-bottom: 1px solid #E3ECEC; vertical-align: top; }
+.tbl tbody tr:nth-child(even) td { background: #F8FAFA; }

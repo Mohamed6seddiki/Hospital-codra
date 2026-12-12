@@ -1,15 +1,13 @@
 /**
- * Synthetic Algerian hospital dataset (Phase 2.1).
+ * Test-account seeder.
  *
- * Seeds users for all roles, 12 beds across 3 wards, initial pharmacy stock,
- * and 5 synthetic patients (with and without national IDs). All data is
- * synthetic — no real patient data (PRD.md Section 9).
+ * Seeds the demo user accounts (one per role) and the reference/config
+ * catalogs. No dummy clinical records are created — the app starts empty and
+ * staff create patients, beds, orders, etc. through the UI.
  */
 import type Database from 'better-sqlite3';
-import { randomUUID } from 'node:crypto';
-import { ulid } from 'ulid';
 import { createUser } from '../core/auth.js';
-import { computePatientKey } from '../core/log-store.js';
+import { seedConfigFixtures } from './config-fixtures.js';
 
 export interface SeedResult {
   users: Record<string, string>; // username -> user_id
@@ -47,71 +45,12 @@ export async function seedFixtures(
     users[username] = await createUser(db, username, 'Demo#2026', role, department);
   }
 
-  // --- Beds: 12 across 3 wards ---
-  const wards = ['ward-a', 'ward-b', 'ward-c'];
-  const insertBed = db.prepare(
-    `INSERT INTO beds (bed_id, ward_id, status, encounter_id) VALUES (?, ?, 'free', NULL)`,
-  );
-  let beds = 0;
-  for (const ward of wards) {
-    for (let i = 1; i <= 4; i++) {
-      insertBed.run(ulid(), ward);
-      beds++;
-    }
-  }
+  // --- Config/reference data (Phase 3) ---
+  // Reference catalogs (wards, lab tests, exams, triage, services, workflow
+  // steps, org config, pairing) are seeded so the UI has its config. No dummy
+  // clinical records (patients, beds, stock, orders) are created — the app
+  // starts empty and staff create records through the UI.
+  seedConfigFixtures(db);
 
-  // --- Pharmacy stock ---
-  const insertStock = db.prepare(
-    `INSERT INTO stock (medication_code, quantity, unit) VALUES (?, ?, 'unit')`,
-  );
-  const stockItems: Array<[string, number]> = [
-    ['AMOXICILLIN-500', 200],
-    ['PARACETAMOL-500', 500],
-    ['IBUPROFEN-400', 300],
-    ['METFORMIN-850', 150],
-    ['INSULIN-GLARGINE', 40],
-  ];
-  let stock = 0;
-  for (const [code, qty] of stockItems) {
-    insertStock.run(code, qty);
-    stock++;
-  }
-
-  // --- Patients: 5 synthetic Algerian patients ---
-  const insertPatient = db.prepare(
-    `INSERT INTO patients (patient_id, mrn, patient_key, demographics_json, is_temporary)
-     VALUES (?, ?, ?, ?, ?)`,
-  );
-  const patients: Array<{
-    mrn: string;
-    sex: 'male' | 'female' | 'unknown';
-    birth_date: string | null;
-    national_id: string | null;
-    is_temporary: boolean;
-  }> = [
-    { mrn: 'MRN-0001', sex: 'male', birth_date: '1985-03-12', national_id: '108031200123', is_temporary: false },
-    { mrn: 'MRN-0002', sex: 'female', birth_date: '1992-07-25', national_id: '209072500456', is_temporary: false },
-    { mrn: 'MRN-0003', sex: 'male', birth_date: '1978-11-02', national_id: null, is_temporary: false },
-    { mrn: 'MRN-0004', sex: 'female', birth_date: '2001-01-15', national_id: '210011500789', is_temporary: false },
-    { mrn: 'MRN-0005', sex: 'unknown', birth_date: null, national_id: null, is_temporary: true },
-  ];
-  let patientCount = 0;
-  for (const p of patients) {
-    const patientId = randomUUID();
-    const patientKey = computePatientKey(p.national_id, p.birth_date, patientLocalSaltHex);
-    insertPatient.run(
-      patientId,
-      p.mrn,
-      patientKey || null,
-      JSON.stringify({
-        sex: p.sex,
-        birth_date: p.birth_date,
-        national_id: p.national_id,
-      }),
-      p.is_temporary ? 1 : 0,
-    );
-    patientCount++;
-  }
-
-  return { users, beds, patients: patientCount, stock };
+  return { users, beds: 0, patients: 0, stock: 0 };
 }
