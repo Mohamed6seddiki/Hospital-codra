@@ -2,6 +2,7 @@
   "name": "resilient-hospital-node",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Single-hospital resilient node, architected as a network-ready peer (DevFest Algiers 2026).",
   "workspaces": [
     "packages/*",
