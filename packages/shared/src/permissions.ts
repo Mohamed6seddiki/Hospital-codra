@@ -16,6 +16,8 @@ export const RoleSchema = [
   'radiology_or_staff',
   'hospital_admin',
   'secondary_participant',
+  'warehouse_manager',
+  'warehouse_worker',
 ] as const;
 export type Role = (typeof RoleSchema)[number];
 
@@ -35,6 +37,11 @@ export const ResourceSchema = [
   'referral_packet',
   'access_grant_peer',
   'local_audit_break_glass',
+  'warehouse_inventory',
+  'patient_transfer',
+  'clinical_record',
+  'notifications',
+  'sync_coordination',
 ] as const;
 export type Resource = (typeof ResourceSchema)[number];
 
@@ -88,6 +95,28 @@ export const PERMISSION_MATRIX: Record<Resource, Partial<Record<Action, readonly
   local_audit_break_glass: {
     read: ['hospital_admin'],
     break_glass: ['physician', 'radiology_or_staff'],
+  },
+  warehouse_inventory: {
+    read: ['warehouse_manager', 'warehouse_worker', 'hospital_admin', 'pharmacist'],
+    propose: ['warehouse_manager', 'warehouse_worker', 'pharmacist'],
+  },
+  patient_transfer: {
+    read: ['admission_clerk', 'triage_nurse', 'physician', 'hospital_admin', 'secondary_participant'],
+    propose: ['physician', 'admission_clerk', 'hospital_admin'],
+    resolve: ['physician', 'admission_clerk', 'hospital_admin'],
+  },
+  clinical_record: {
+    read: ['triage_nurse', 'physician', 'lab_tech', 'pharmacist', 'radiology_or_staff', 'hospital_admin', 'secondary_participant'],
+    propose: ['triage_nurse', 'physician', 'radiology_or_staff'],
+  },
+  notifications: {
+    read: ['admission_clerk', 'triage_nurse', 'physician', 'lab_tech', 'pharmacist', 'radiology_or_staff', 'hospital_admin', 'warehouse_manager', 'warehouse_worker', 'secondary_participant'],
+    resolve: ['admission_clerk', 'triage_nurse', 'physician', 'lab_tech', 'pharmacist', 'radiology_or_staff', 'hospital_admin', 'warehouse_manager', 'warehouse_worker', 'secondary_participant'],
+  },
+  sync_coordination: {
+    read: ['hospital_admin', 'physician'],
+    propose: ['hospital_admin', 'physician', 'admission_clerk'],
+    resolve: ['hospital_admin', 'physician'],
   },
 };
 
