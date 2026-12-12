@@ -203,3 +203,65 @@ CREATE TABLE IF NOT EXISTS care_relationships (
     ended_at     TEXT,
     PRIMARY KEY (clinician_id, patient_id)
 );
+
+-- ============================================================
+-- CONFIG: reference data & catalogs (Phase 3)
+-- ============================================================
+
+-- Ward definitions.
+CREATE TABLE IF NOT EXISTS wards (
+    ward_id    TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    type       TEXT NOT NULL,
+    bed_count  INTEGER NOT NULL DEFAULT 0
+);
+
+-- Lab test catalog.
+CREATE TABLE IF NOT EXISTS lab_tests (
+    test_code        TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,
+    unit             TEXT,
+    default_priority TEXT NOT NULL DEFAULT 'routine'
+                     CHECK (default_priority IN ('routine', 'urgent', 'stat'))
+);
+
+-- Radiology exam catalog.
+CREATE TABLE IF NOT EXISTS exams (
+    exam_code            TEXT PRIMARY KEY,
+    name                 TEXT NOT NULL,
+    default_duration_min INTEGER NOT NULL DEFAULT 30
+);
+
+-- Triage scale (levels 1-5).
+CREATE TABLE IF NOT EXISTS triage_levels (
+    level INTEGER PRIMARY KEY CHECK (level BETWEEN 1 AND 5),
+    label TEXT NOT NULL,
+    color TEXT NOT NULL
+);
+
+-- Emergency services list.
+CREATE TABLE IF NOT EXISTS services (
+    service_id TEXT PRIMARY KEY,
+    name       TEXT NOT NULL
+);
+
+-- Org/peer configuration (key-value).
+CREATE TABLE IF NOT EXISTS org_config (
+    key        TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+);
+
+-- Pairing code & fingerprint (generated per node).
+CREATE TABLE IF NOT EXISTS pairing (
+    code        TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+
+-- Workflow step labels (lab/pharm/rad).
+CREATE TABLE IF NOT EXISTS workflow_steps (
+    workflow   TEXT NOT NULL,
+    step_index INTEGER NOT NULL,
+    label      TEXT NOT NULL,
+    PRIMARY KEY (workflow, step_index)
+);

@@ -19,6 +19,7 @@ import { buildRadiologyRouter } from './http/radiology-routes.js';
 import { buildSurgeryRouter } from './http/surgery-routes.js';
 import { buildEmergencyRouter } from './http/emergency-routes.js';
 import { buildAdminRouter } from './http/admin-routes.js';
+import { buildConfigRouter } from './http/config-routes.js';
 import openapiSpec from './http/openapi-spec.js';
 
 export { boot, type NodeContext } from './context.js';
@@ -46,6 +47,7 @@ export function buildApp(ctx: NodeContext): Express {
   app.use('/api/v1', buildSurgeryRouter(ctx));
   app.use('/api/v1', buildEmergencyRouter(ctx));
   app.use('/api/v1', buildAdminRouter(ctx));
+  app.use('/api/v1', buildConfigRouter(ctx));
 
   return app;
 }

@@ -1,0 +1,11 @@
+const db = require('better-sqlite3')('/var/lib/hospital-node/hospital.db');
+console.log('=== org_config ===');
+for (const r of db.prepare('SELECT key, value_json FROM org_config').all()) console.log(`${r.key}: ${r.value_json}`);
+console.log('\n=== pairing ===');
+for (const r of db.prepare('SELECT code, fingerprint, created_at FROM pairing').all()) console.log(`${r.code}  ${r.fingerprint}  ${r.created_at}`);
+console.log('\n=== wards ===');
+for (const r of db.prepare('SELECT ward_id, name, type, bed_count FROM wards').all()) console.log(`${r.ward_id}\t${r.name}\t${r.type}\t${r.bed_count}`);
+console.log('\n=== beds by ward ===');
+for (const r of db.prepare('SELECT ward_id, COUNT(*) c FROM beds GROUP BY ward_id').all()) console.log(`${r.ward_id}\t${r.c}`);
+console.log('\n=== SHARE chain entries (governance) ===');
+for (const r of db.prepare("SELECT entry_id, seq, type, org_id FROM log_entries WHERE chain_id='SHARE' ORDER BY seq").all()) console.log(`${r.seq}\t${r.type}\t${r.org_id}\t${r.entry_id}`);
