@@ -1,0 +1,56 @@
+services:
+  hospital-node-a:
+    build:
+      context: .
+      target: runtime
+    image: hospital-node:latest
+    container_name: hospital-node-a
+    ports:
+      - "3001:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - ORG_ID=org-hospital-a
+      - DB_PATH=/var/lib/hospital-node/hospital.db
+      - KEYS_DIR=/etc/hospital-node/keys
+      - ENTRY=apps/node/src/index.ts
+    volumes:
+      - hospital-a-data:/var/lib/hospital-node
+      - hospital-a-keys:/etc/hospital-node/keys
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/system/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  hospital-node-b:
+    build:
+      context: .
+      target: runtime
+    image: hospital-node:latest
+    container_name: hospital-node-b
+    ports:
+      - "3002:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - ORG_ID=org-hospital-b
+      - DB_PATH=/var/lib/hospital-node/hospital.db
+      - KEYS_DIR=/etc/hospital-node/keys
+      - ENTRY=apps/node/src/index.ts
+    volumes:
+      - hospital-b-data:/var/lib/hospital-node
+      - hospital-b-keys:/etc/hospital-node/keys
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/system/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+volumes:
+  hospital-a-data:
+  hospital-a-keys:
+  hospital-b-data:
+  hospital-b-keys:

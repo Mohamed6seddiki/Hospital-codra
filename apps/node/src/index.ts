@@ -19,6 +19,11 @@ import { buildRadiologyRouter } from './http/radiology-routes.js';
 import { buildSurgeryRouter } from './http/surgery-routes.js';
 import { buildEmergencyRouter } from './http/emergency-routes.js';
 import { buildAdminRouter } from './http/admin-routes.js';
+import { buildWarehouseRouter } from './http/warehouse-routes.js';
+import { buildTransferRouter } from './http/transfer-routes.js';
+import { buildSyncRouter } from './http/sync-routes.js';
+import { buildClinicalRouter } from './http/clinical-routes.js';
+import { buildNotificationsRouter } from './http/notifications-routes.js';
 import openapiSpec from './http/openapi-spec.js';
 
 export { boot, type NodeContext } from './context.js';
@@ -46,6 +51,11 @@ export function buildApp(ctx: NodeContext): Express {
   app.use('/api/v1', buildSurgeryRouter(ctx));
   app.use('/api/v1', buildEmergencyRouter(ctx));
   app.use('/api/v1', buildAdminRouter(ctx));
+  app.use('/api/v1', buildWarehouseRouter(ctx));
+  app.use('/api/v1', buildTransferRouter(ctx));
+  app.use('/api/v1', buildSyncRouter(ctx));
+  app.use('/api/v1', buildClinicalRouter(ctx));
+  app.use('/api/v1', buildNotificationsRouter(ctx));
 
   return app;
 }

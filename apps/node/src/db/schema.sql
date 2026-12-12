@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS peer_registry (
     encryption_pub_key TEXT NOT NULL,
     valid_from_seq     INTEGER NOT NULL,
     valid_until_seq    INTEGER,
-    status             TEXT NOT NULL CHECK (status IN ('active', 'revoked'))
+    status             TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+    endpoint_url       TEXT
 );
 
 -- PROJECTION: access grants.
@@ -202,4 +203,139 @@ CREATE TABLE IF NOT EXISTS care_relationships (
     started_at   TEXT NOT NULL,
     ended_at     TEXT,
     PRIMARY KEY (clinician_id, patient_id)
+);
+
+-- ============================================================
+-- PHASE 7: Warehouse & Inventory
+-- ============================================================
+CREATE TABLE IF NOT EXISTS inventory_items (
+    item_id        TEXT PRIMARY KEY,
+    name           TEXT NOT NULL,
+    category       TEXT NOT NULL,
+    unit           TEXT NOT NULL,
+    reorder_level  INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inventory_batches (
+    batch_id       TEXT PRIMARY KEY,
+    item_id        TEXT NOT NULL REFERENCES inventory_items(item_id),
+    quantity       INTEGER NOT NULL CHECK (quantity >= 0),
+    expiry_date    TEXT NOT NULL,
+    supplier       TEXT NOT NULL,
+    received_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stock_movements (
+    movement_id    TEXT PRIMARY KEY,
+    item_id        TEXT NOT NULL REFERENCES inventory_items(item_id),
+    batch_id       TEXT REFERENCES inventory_batches(batch_id),
+    direction      TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+    quantity       INTEGER NOT NULL CHECK (quantity > 0),
+    reason         TEXT NOT NULL,
+    authorized_by  TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+);
+
+-- ============================================================
+-- PHASE 7: Inter-Hospital Transfers
+-- ============================================================
+CREATE TABLE IF NOT EXISTS patient_transfers (
+    transfer_id        TEXT PRIMARY KEY,
+    origin_org         TEXT NOT NULL,
+    destination_org    TEXT NOT NULL,
+    patient_id         TEXT NOT NULL,
+    clinical_summary   TEXT NOT NULL,
+    urgency            TEXT NOT NULL CHECK (urgency IN ('routine', 'urgent', 'emergent')),
+    reason             TEXT NOT NULL,
+    status             TEXT NOT NULL CHECK (status IN ('proposed', 'accepted', 'rejected', 'departed', 'arrived')),
+    assigned_attending TEXT,
+    assigned_bed_id    TEXT,
+    rejection_reason   TEXT,
+    new_encounter_id   TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
+
+-- ============================================================
+-- PHASE 7: Multi-Node Synchronization & Conflict Resolution
+-- ============================================================
+CREATE TABLE IF NOT EXISTS sync_inbox (
+    inbox_id        TEXT PRIMARY KEY,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    source_org_id   TEXT NOT NULL,
+    entry_id        TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('RECEIVED', 'PROCESSED', 'CONFLICT')),
+    received_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conflict_records (
+    conflict_id     TEXT PRIMARY KEY,
+    entry_id_a      TEXT NOT NULL,
+    entry_id_b      TEXT NOT NULL,
+    field           TEXT NOT NULL,
+    resolution      TEXT NOT NULL CHECK (resolution IN ('pending', 'resolved')),
+    resolved_by     TEXT,
+    resolved_at     TEXT,
+    notes           TEXT
+);
+
+-- ============================================================
+-- PHASE 7: Clinical Records Extension
+-- ============================================================
+CREATE TABLE IF NOT EXISTS clinical_notes (
+    note_id       TEXT PRIMARY KEY,
+    patient_id    TEXT NOT NULL REFERENCES patients(patient_id),
+    encounter_id  TEXT,
+    author_id     TEXT NOT NULL,
+    category      TEXT NOT NULL,
+    content       TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clinical_observations (
+    observation_id TEXT PRIMARY KEY,
+    patient_id     TEXT NOT NULL REFERENCES patients(patient_id),
+    encounter_id   TEXT,
+    author_id      TEXT NOT NULL,
+    loinc_code     TEXT NOT NULL,
+    value          TEXT NOT NULL,
+    unit           TEXT,
+    recorded_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clinical_diagnoses (
+    diagnosis_id  TEXT PRIMARY KEY,
+    patient_id    TEXT NOT NULL REFERENCES patients(patient_id),
+    encounter_id  TEXT,
+    author_id     TEXT NOT NULL,
+    icd10_code    TEXT NOT NULL,
+    description   TEXT NOT NULL,
+    confidence    TEXT NOT NULL CHECK (confidence IN ('provisional', 'confirmed', 'differential')),
+    status        TEXT NOT NULL CHECK (status IN ('active', 'resolved', 'ruled_out')),
+    share_class   TEXT NOT NULL DEFAULT 'LOCAL_ONLY' CHECK (share_class IN ('LOCAL_ONLY', 'SHAREABLE', 'SHARED')),
+    created_at    TEXT NOT NULL
+);
+
+-- ============================================================
+-- PHASE 7: Notifications & Workflow State Machine
+-- ============================================================
+CREATE TABLE IF NOT EXISTS notifications (
+    notification_id TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL,
+    category        TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    body            TEXT NOT NULL,
+    reference_id    TEXT,
+    read_at         TEXT,
+    created_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_states (
+    workflow_id     TEXT PRIMARY KEY,
+    entity_type     TEXT NOT NULL,
+    entity_id       TEXT NOT NULL,
+    current_state   TEXT NOT NULL CHECK (current_state IN ('created', 'accepted', 'in_progress', 'completed', 'rejected')),
+    history_json    TEXT NOT NULL DEFAULT '[]',
+    updated_at      TEXT NOT NULL
 );

@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "nodejs-backend-patterns": {
+      "commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "computedHash": "e478380e9c9d245d0c4caf6574d00934aca71fc62101e571262cdd26f958f4f1",
+      "skillPath": "plugins/javascript-typescript/skills/nodejs-backend-patterns/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "nodejs-best-practices": {
+      "commit": "484951e9dd5257c06fe450a21373f7b10868ba1a",
+      "computedHash": "52eb0299a742be2f2db6a245a31fb3f3b3cfcfa8adf033b909d389bd1a803d7f",
+      "skillPath": "skills/nodejs-best-practices/SKILL.md",
+      "source": "sickn33/agentic-awesome-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

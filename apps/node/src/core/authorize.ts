@@ -80,6 +80,21 @@ export function authorize(
   return { allowed, reason, auditEntryId: audit.entryId };
 }
 
+export function requirePermission(
+  db: Database.Database,
+  signingKeyPem: string,
+  orgId: string,
+  actor: Actor,
+  action: Action,
+  resource: Resource,
+  context: AuthorizeContext = {},
+): void {
+  const res = authorize(db, signingKeyPem, orgId, actor, action, resource, context);
+  if (!res.allowed) {
+    throw new Error(`Forbidden: ${res.reason}`);
+  }
+}
+
 export interface BreakGlassResult {
   allowed: boolean;
   reason: string;
