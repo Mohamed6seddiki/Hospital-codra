@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS beds (
     bed_id       TEXT PRIMARY KEY,
     ward_id      TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'free'
-                 CHECK (status IN ('free', 'occupied', 'cleaning', 'blocked')),
+                 CHECK (status IN ('free', 'occupied', 'cleaning', 'reserved', 'blocked')),
     encounter_id TEXT REFERENCES encounters(encounter_id)
 );
 
@@ -194,7 +194,8 @@ CREATE TABLE IF NOT EXISTS users (
     username     TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     role         TEXT NOT NULL,
-    department   TEXT
+    department   TEXT,
+    display_name TEXT
 );
 
 CREATE TABLE IF NOT EXISTS care_relationships (
@@ -338,4 +339,64 @@ CREATE TABLE IF NOT EXISTS workflow_states (
     current_state   TEXT NOT NULL CHECK (current_state IN ('created', 'accepted', 'in_progress', 'completed', 'rejected')),
     history_json    TEXT NOT NULL DEFAULT '[]',
     updated_at      TEXT NOT NULL
+);
+
+-- ============================================================
+-- CONFIG: reference data (seeded by seed/config-fixtures.ts)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS wards (
+    ward_id   TEXT PRIMARY KEY,
+    name      TEXT NOT NULL,
+    type      TEXT NOT NULL,
+    bed_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lab_tests (
+    test_code        TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,
+    unit             TEXT,
+    default_priority TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS exams (
+    exam_code            TEXT PRIMARY KEY,
+    name                 TEXT NOT NULL,
+    default_duration_min INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS triage_levels (
+    level INTEGER PRIMARY KEY,
+    label TEXT NOT NULL,
+    color TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS services (
+    service_id TEXT PRIMARY KEY,
+    name       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS org_config (
+    key        TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workflow_steps (
+    workflow   TEXT NOT NULL,
+    step_index INTEGER NOT NULL,
+    label      TEXT NOT NULL,
+    PRIMARY KEY (workflow, step_index)
+);
+
+-- ============================================================
+-- Referrals received from / answered by peer hospitals
+-- ============================================================
+CREATE TABLE IF NOT EXISTS incoming_referrals (
+    referral_id   TEXT PRIMARY KEY,
+    source_org_id TEXT NOT NULL,
+    packet_json   TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'accepted', 'declined')),
+    note          TEXT,
+    response_entry_id TEXT,
+    received_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS referral_responses (
+    referral_id TEXT PRIMARY KEY,
+    status      TEXT NOT NULL CHECK (status IN ('accepted', 'declined')),
+    note        TEXT,
+    from_org_id TEXT NOT NULL,
+    received_at TEXT NOT NULL
 );

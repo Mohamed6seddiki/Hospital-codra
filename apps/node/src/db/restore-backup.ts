@@ -4,13 +4,15 @@
  * Usage:
  *   npm run restore-backup --workspace=apps/node -- <backupPath> <passphrase> [targetDbPath]
  *
- * Decrypts the backup, writes the SQLite file, verifies chains, and
- * rebuilds projections.
+ * Stop the node first. Decrypts the backup, moves any current database aside,
+ * writes the SQLite file and verifies the chains with the node's keys
+ * (KEYS_DIR). The backup is a full snapshot, so nothing needs rebuilding.
  */
-import { execSync } from 'node:child_process';
-import { resolve, dirname } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { restoreEncryptedBackup } from '../core/backup.js';
+import { resolveKeysDir } from '../core/keys.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -21,7 +23,13 @@ if (!backupPath || !passphrase) {
   process.exit(1);
 }
 
-const target = targetDbPath ?? resolve(here, '../../data/hospital.db');
+// Same default as the running node.
+const target = targetDbPath ?? process.env.DB_PATH ?? resolve(here, '../../hospital.db');
+
+if (!existsSync(join(resolveKeysDir(), 'node_signing_key.pem'))) {
+  console.error(`[restore] no node keys in ${resolveKeysDir()}. Restore the keys first, or set KEYS_DIR.`);
+  process.exit(1);
+}
 
 console.log(`[restore] restoring from ${backupPath} to ${target}...`);
 const result = restoreEncryptedBackup(backupPath, passphrase, target);
@@ -32,10 +40,5 @@ if (!result.verified) {
 }
 
 console.log(`[restore] chains verified (local=${result.localEntries}, share=${result.shareEntries})`);
-
-// Rebuild projections from the restored log (spawn the rebuild CLI).
-console.log('[restore] rebuilding projections...');
-const rebuildScript = resolve(here, 'rebuild.ts');
-execSync(`node --import tsx "${rebuildScript}"`, { stdio: 'inherit', env: { ...process.env, DB_PATH: target } });
 
 console.log('[restore] done. Node is ready to start.');

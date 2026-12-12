@@ -18,6 +18,18 @@ export interface SurgeryDeps {
   enabled: boolean;
 }
 
+/** The schedule row of a surgery (the table also holds imaging orders). */
+function surgeryRecord(db: Database.Database, procedureId: string): { patient_id: string; status: string } {
+  const row = db.prepare(
+    `SELECT s.patient_id, s.status FROM schedules s
+     WHERE s.procedure_id = ? AND EXISTS (
+       SELECT 1 FROM log_entries le JOIN entry_payloads ep ON ep.entry_id = le.entry_id
+       WHERE le.type = 'SurgeryScheduled' AND json_extract(ep.payload_json, '$.procedure_id') = s.procedure_id)`,
+  ).get(procedureId) as { patient_id: string; status: string } | undefined;
+  if (!row) throw new Error('NOT_FOUND: procedure');
+  return row;
+}
+
 /**
  * Schedule a surgical procedure.
  */
@@ -29,6 +41,10 @@ export function scheduleProcedure(
   const { db, signingKeyPem, orgId, bus } = deps;
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'radiology_surgery_report', { patientId: input.patient_id });
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
+
+  if (!input.procedure_name?.trim() || !input.or_room?.trim() || Number.isNaN(Date.parse(input.scheduled_at))) {
+    throw new Error('INVALID_SCHEDULE: procedure, room and time are required');
+  }
 
   const procedureId = ulid();
   db.prepare(
@@ -75,10 +91,8 @@ export function markOrReady(
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'radiology_surgery_report');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
-  const schedule = db.prepare('SELECT patient_id FROM schedules WHERE procedure_id = ?').get(procedureId) as
-    | { patient_id: string }
-    | undefined;
-  if (!schedule) throw new Error('NOT_FOUND: procedure');
+  const schedule = surgeryRecord(db, procedureId);
+  if (schedule.status !== 'scheduled') throw new Error(`WRONG_STATUS: procedure is ${schedule.status}`);
 
   db.prepare(`UPDATE schedules SET status = 'ready' WHERE procedure_id = ?`).run(procedureId);
 
@@ -105,10 +119,8 @@ export function postOpHandover(
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'radiology_surgery_report');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
-  const schedule = db.prepare('SELECT patient_id FROM schedules WHERE procedure_id = ?').get(input.procedure_id) as
-    | { patient_id: string }
-    | undefined;
-  if (!schedule) throw new Error('NOT_FOUND: procedure');
+  const schedule = surgeryRecord(db, input.procedure_id);
+  if (schedule.status !== 'ready') throw new Error(`WRONG_STATUS: procedure is ${schedule.status === 'scheduled' ? 'not confirmed ready' : schedule.status}`);
 
   const handoverId = ulid();
   db.prepare(`UPDATE schedules SET status = 'completed' WHERE procedure_id = ?`).run(input.procedure_id);

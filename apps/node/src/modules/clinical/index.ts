@@ -75,6 +75,45 @@ export function createClinicalNote(deps: ClinicalDeps, actor: Actor, rawInput: u
   return { note_id: noteId, entry_id: entry.entryId, patient_id: input.patient_id, category: input.category };
 }
 
+const CorrectionSchema = z.object({ content: z.string().min(1), reason: z.string().min(1) });
+
+/** Correct a note: a new log entry supersedes the previous one; history stays. */
+export function correctClinicalNote(deps: ClinicalDeps, actor: Actor, noteId: string, rawInput: unknown) {
+  const note = deps.db.prepare('SELECT patient_id, author_id FROM clinical_notes WHERE note_id = ?').get(noteId) as
+    | { patient_id: string; author_id: string }
+    | undefined;
+  requirePermission(deps.db, deps.signingKeyPem, deps.orgId, actor, 'propose', 'clinical_record', { patientId: note?.patient_id });
+  if (!note) throw new Error('NOT_FOUND: note');
+  if (actor.role !== 'physician' && note.author_id !== actor.userId) {
+    throw new Error('FORBIDDEN: only the author or a physician can correct this note');
+  }
+  const input = CorrectionSchema.parse(rawInput);
+
+  const entry = deps.db.transaction(() => {
+    const previous = deps.db
+      .prepare(
+        `SELECT le.entry_id, le.version FROM log_entries le JOIN entry_payloads ep ON ep.entry_id = le.entry_id
+         WHERE le.type IN ('ClinicalNoteCreated', 'ClinicalNoteCorrected') AND json_extract(ep.payload_json, '$.note_id') = ?
+         ORDER BY le.seq DESC LIMIT 1`,
+      )
+      .get(noteId) as { entry_id: string; version: number };
+    deps.db.prepare('UPDATE clinical_notes SET content = ? WHERE note_id = ?').run(input.content, noteId);
+    return appendEntry(deps.db, deps.signingKeyPem, {
+      chainId: 'LOCAL',
+      orgId: deps.orgId,
+      patientId: note.patient_id,
+      type: 'ClinicalNoteCorrected',
+      authorId: actor.userId,
+      shareClass: 'LOCAL_ONLY',
+      version: previous.version + 1,
+      supersedes: previous.entry_id,
+      payload: { note_id: noteId, content: input.content, reason: input.reason },
+    });
+  }).immediate();
+
+  return { note_id: noteId, entry_id: entry.entryId };
+}
+
 export function recordObservation(deps: ClinicalDeps, actor: Actor, rawInput: unknown) {
   requirePermission(deps.db, deps.signingKeyPem, deps.orgId, actor, 'propose', 'clinical_record', {
     patientId: (rawInput as { patient_id?: string })?.patient_id,

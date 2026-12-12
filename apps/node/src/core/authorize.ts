@@ -95,6 +95,22 @@ export function requirePermission(
   }
 }
 
+/**
+ * Read check for worklists that the UI refreshes often: denials are audited,
+ * successful refreshes are not (opening a patient file uses authorize()).
+ */
+export function checkRead(
+  db: Database.Database,
+  signingKeyPem: string,
+  orgId: string,
+  actor: Actor,
+  resource: Resource,
+): void {
+  if (!isPermitted(actor.role, 'read', resource)) {
+    requirePermission(db, signingKeyPem, orgId, actor, 'read', resource);
+  }
+}
+
 export interface BreakGlassResult {
   allowed: boolean;
   reason: string;
@@ -116,6 +132,11 @@ export function invokeBreakGlass(
   reason: string,
   ttlMinutes = 30,
 ): BreakGlassResult {
+  if (!isPermitted(actor.role, 'break_glass', 'local_audit_break_glass')) {
+    const denied = authorize(db, signingKeyPem, orgId, actor, 'break_glass', 'local_audit_break_glass', { patientId });
+    return { allowed: false, reason: denied.reason, auditEntryId: denied.auditEntryId, expiresAt: new Date().toISOString() };
+  }
+
   if (!reason || reason.trim().length < 5) {
     // Still audit the attempt (DENY) so abuse is visible.
     const audit = appendEntry(db, signingKeyPem, {

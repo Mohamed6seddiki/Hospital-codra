@@ -47,6 +47,15 @@ export function computePayloadHash(payload: unknown, saltHex: string): string {
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
+/** True when a stored JSON body still produces the recorded payload hash. */
+export function payloadMatches(payloadJson: string, saltHex: string, expected: string): boolean {
+  try {
+    return computePayloadHash(JSON.parse(payloadJson), saltHex) === expected;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Compute the entry hash input and hash (Section 5.1).
  */
@@ -108,7 +117,9 @@ export function appendEntry(
 
   const entryId = ulid();
   const saltHex = randomBytes(16).toString('hex');
-  const payloadHash = computePayloadHash(payload, saltHex);
+  // Hash exactly what is persisted (JSON drops undefined), so it can be re-verified.
+  const stored = JSON.stringify(payload);
+  const payloadHash = computePayloadHash(JSON.parse(stored), saltHex);
 
   let seq = 0;
   let hash = '';
@@ -155,7 +166,7 @@ export function appendEntry(
     db.prepare(
       `INSERT INTO entry_payloads (entry_id, payload_json, salt_hex, erased_at)
        VALUES (?, ?, ?, NULL)`,
-    ).run(entryId, JSON.stringify(payload), saltHex);
+    ).run(entryId, stored, saltHex);
   });
   tx.immediate();
 
@@ -261,6 +272,20 @@ export function verifyChain(
         verified: false,
         brokenSeq: row.seq,
         reason: `signature verification failed at seq ${row.seq}`,
+        totalEntries: rows.length,
+      };
+    }
+
+    // 4. The stored body must still match the hashed payload (unless erased).
+    const body = db
+      .prepare('SELECT payload_json, salt_hex, erased_at FROM entry_payloads WHERE entry_id = ?')
+      .get(row.entry_id) as { payload_json: string; salt_hex: string; erased_at: string | null } | undefined;
+    if (!body?.erased_at && (!body || !payloadMatches(body.payload_json, body.salt_hex, row.payload_hash))) {
+      return {
+        chainId,
+        verified: false,
+        brokenSeq: row.seq,
+        reason: `payload mismatch at seq ${row.seq}`,
         totalEntries: rows.length,
       };
     }

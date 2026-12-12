@@ -9,7 +9,8 @@ import type Database from 'better-sqlite3';
 import { ulid } from 'ulid';
 import { appendEntry } from '../../core/log-store.js';
 import { authorize, type Actor } from '../../core/authorize.js';
-import type { EventBus } from '../../core/event-bus.js';
+import { RetryLater, type EventBus } from '../../core/event-bus.js';
+import { moduleEnabled } from '../admin/index.js';
 
 export interface LabDeps {
   db: Database.Database;
@@ -33,8 +34,10 @@ export function createLabOrder(
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'lab_order');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
+  if (!Array.isArray(input.test_codes) || input.test_codes.length === 0) throw new Error('TEST_REQUIRED: choose at least one test');
+
   const orderId = ulid();
-  const status = deps.enabled ? 'awaiting_lab' : 'awaiting_lab';
+  const status = 'awaiting_lab';
   db.prepare(
     `INSERT INTO orders (order_id, patient_id, encounter_id, test_codes, priority, status)
      VALUES (?, ?, ?, ?, ?, ?)`,
@@ -67,13 +70,19 @@ export function updateSpecimen(
   reason?: string,
 ): void {
   const { db, signingKeyPem, orgId, bus } = deps;
-  const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'lab_order');
+  const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'lab_result');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
-  const order = db.prepare('SELECT patient_id FROM orders WHERE order_id = ?').get(orderId) as { patient_id: string } | undefined;
-  if (!order) throw new Error('NOT_FOUND: order');
+  if (!['ordered', 'collected', 'in_progress', 'rejected', 'completed'].includes(specimenStatus)) {
+    throw new Error('INVALID_STATUS: unknown specimen status');
+  }
+  if (specimenStatus === 'rejected' && !reason?.trim()) throw new Error('REASON_REQUIRED: say why the specimen is rejected');
 
-  const newStatus = specimenStatus === 'completed' ? 'result_ready' : 'in_progress';
+  const order = db.prepare('SELECT patient_id, status FROM orders WHERE order_id = ?').get(orderId) as { patient_id: string; status: string } | undefined;
+  if (!order) throw new Error('NOT_FOUND: order');
+  if (order.status === 'verified' || order.status === 'cancelled') throw new Error(`ORDER_CLOSED: order is ${order.status}`);
+
+  const newStatus = specimenStatus === 'completed' ? 'result_ready' : specimenStatus === 'rejected' ? 'cancelled' : 'in_progress';
   db.prepare('UPDATE orders SET status = ? WHERE order_id = ?').run(newStatus, orderId);
 
   appendEntry(db, signingKeyPem, {
@@ -101,10 +110,13 @@ export function submitLabResult(
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'lab_result');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
-  const order = db.prepare('SELECT patient_id FROM orders WHERE order_id = ?').get(input.order_id) as { patient_id: string } | undefined;
+  const order = db.prepare('SELECT patient_id, status FROM orders WHERE order_id = ?').get(input.order_id) as { patient_id: string; status: string } | undefined;
   if (!order) throw new Error('NOT_FOUND: order');
+  if (order.status === 'verified' || order.status === 'cancelled') throw new Error(`ORDER_CLOSED: order is ${order.status}`);
+  if (!input.values_json?.trim()) throw new Error('RESULT_REQUIRED: enter a result value');
 
   const resultId = ulid();
+  db.prepare(`UPDATE orders SET status = 'result_ready' WHERE order_id = ?`).run(input.order_id);
   db.prepare(
     `INSERT INTO results (result_id, order_id, patient_id, author_id, verifier_id, values_json, status)
      VALUES (?, ?, ?, ?, NULL, ?, 'draft')`,
@@ -136,11 +148,20 @@ export function verifyLabResult(
   const decision = authorize(db, signingKeyPem, orgId, actor, 'verify', 'lab_result');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
+  if (!moduleEnabled(db, 'lab')) throw new Error('LAB_UNAVAILABLE: release is held while the lab service is not responding');
+
   const result = db.prepare('SELECT * FROM results WHERE result_id = ?').get(resultId) as
     | { result_id: string; order_id: string; patient_id: string; author_id: string; status: string }
     | undefined;
   if (!result) throw new Error('NOT_FOUND: result');
   if (result.status === 'verified') throw new Error('ALREADY_VERIFIED');
+
+  const order = db.prepare('SELECT status FROM orders WHERE order_id = ?').get(result.order_id) as { status: string };
+  if (order.status === 'verified' || order.status === 'cancelled') throw new Error(`ORDER_CLOSED: order is ${order.status}`);
+  const newer = db.prepare(
+    'SELECT 1 FROM results WHERE order_id = ? AND rowid > (SELECT rowid FROM results WHERE result_id = ?)',
+  ).get(result.order_id, resultId);
+  if (newer) throw new Error('RESULT_SUPERSEDED: a newer result was entered for this order');
 
   // FR-41: verifier (the authenticated actor) must differ from the author.
   if (actor.userId === result.author_id) {
@@ -170,7 +191,8 @@ export function registerLabHandlers(deps: LabDeps, bus: EventBus): void {
   // LabOrderRequested: mark the order as in_progress when the lab is up.
   bus.registerHandler('lab', async (payload) => {
     const p = payload as { orderId: string };
-    if (!deps.enabled) return; // stays awaiting_lab
+    // While the lab module is switched off, retry later; the order stays awaiting_lab.
+    if (!deps.enabled || !moduleEnabled(deps.db, 'lab')) throw new RetryLater('LAB_UNAVAILABLE');
     deps.db.prepare(`UPDATE orders SET status = 'in_progress' WHERE order_id = ? AND status = 'awaiting_lab'`).run(p.orderId);
   });
 }

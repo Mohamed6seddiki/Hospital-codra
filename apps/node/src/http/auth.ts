@@ -41,12 +41,25 @@ export function authMiddleware(auth: AuthOptions) {
  */
 export function buildAuthRouter(db: Parameters<typeof login>[0], auth: AuthOptions): Router {
   const router = Router();
+  // Five wrong passwords lock the username for ten minutes.
+  const failures = new Map<string, { count: number; until: number }>();
 
   router.post('/auth/login', async (req, res) => {
     const { username, password } = req.body ?? {};
-    if (!username || !password) return res.status(400).json({ error: 'username and password required' });
+    if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+      return res.status(400).json({ error: 'username and password required' });
+    }
+    const f = failures.get(username);
+    if (f && f.count >= 5 && f.until > Date.now()) {
+      return res.status(429).json({ error: 'account locked for 10 minutes' });
+    }
     const claims = await login(db, username, password);
-    if (!claims) return res.status(401).json({ error: 'invalid credentials' });
+    if (!claims) {
+      const count = f && f.until > Date.now() ? f.count + 1 : 1;
+      failures.set(username, { count, until: Date.now() + 10 * 60_000 });
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+    failures.delete(username);
     const token = await issueToken(claims, auth);
     res.json({ token, role: claims.role, department: claims.department });
   });

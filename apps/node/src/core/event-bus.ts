@@ -11,6 +11,9 @@ import { ulid } from 'ulid';
 
 export type EventHandler = (payload: unknown) => void | Promise<void>;
 
+/** Thrown by a handler whose dependency is unavailable: retried without counting. */
+export class RetryLater extends Error {}
+
 export interface EventBusOptions {
   /** Max attempts before an event is moved to DEAD_LETTER. Default 5. */
   maxAttempts?: number;
@@ -42,6 +45,7 @@ export class EventBus {
   private readonly pollIntervalMs: number;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private draining = false;
 
   constructor(db: Database.Database, options: EventBusOptions = {}) {
     this.db = db;
@@ -110,11 +114,27 @@ export class EventBus {
     this.running = false;
   }
 
+  /** Modules that currently have a consumer. */
+  handledModules(): string[] {
+    return [...this.handlers.keys()];
+  }
+
   /**
    * Process due PENDING events once. Exposed for tests and manual draining.
    * Returns the number of events processed to DONE in this pass.
    */
   async drainOnce(): Promise<number> {
+    const modules = this.handledModules();
+    if (this.draining || modules.length === 0) return 0;
+    this.draining = true;
+    try {
+      return await this.drainModules(modules);
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async drainModules(modules: string[]): Promise<number> {
     let processed = 0;
     // Grab due events (PENDING and now <= next_retry_at or next_retry_at null).
     const due = this.db
@@ -122,10 +142,11 @@ export class EventBus {
         `SELECT event_id, idempotency_key, target_module, event_type, payload_json, attempt_count
          FROM event_queue
          WHERE status = 'PENDING' AND (next_retry_at IS NULL OR next_retry_at <= ?)
+           AND target_module IN (${modules.map(() => '?').join(',')})
          ORDER BY event_id ASC
          LIMIT 50`,
       )
-      .all(new Date().toISOString()) as QueuedEvent[];
+      .all(new Date().toISOString(), ...modules) as QueuedEvent[];
 
     for (const ev of due) {
       // Mark PROCESSING (claim).
@@ -133,12 +154,7 @@ export class EventBus {
         .prepare(`UPDATE event_queue SET status = 'PROCESSING', attempt_count = attempt_count + 1 WHERE event_id = ?`)
         .run(ev.event_id);
 
-      const handler = this.handlers.get(ev.target_module);
-      if (!handler) {
-        // No handler registered: leave PENDING for later (module may be down).
-        this.db.prepare(`UPDATE event_queue SET status = 'PENDING' WHERE event_id = ?`).run(ev.event_id);
-        continue;
-      }
+      const handler = this.handlers.get(ev.target_module)!;
 
       try {
         await handler(JSON.parse(ev.payload_json));
@@ -147,7 +163,11 @@ export class EventBus {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const attempts = ev.attempt_count + 1;
-        if (attempts >= this.maxAttempts) {
+        if (err instanceof RetryLater) {
+          this.db
+            .prepare(`UPDATE event_queue SET status = 'PENDING', attempt_count = attempt_count - 1, next_retry_at = ?, last_error = ? WHERE event_id = ?`)
+            .run(new Date(Date.now() + this.baseBackoffMs * 3).toISOString(), message, ev.event_id);
+        } else if (attempts >= this.maxAttempts) {
           this.db
             .prepare(`UPDATE event_queue SET status = 'DEAD_LETTER', last_error = ? WHERE event_id = ?`)
             .run(message, ev.event_id);

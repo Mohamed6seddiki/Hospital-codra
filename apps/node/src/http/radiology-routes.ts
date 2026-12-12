@@ -5,6 +5,7 @@ import { Router } from 'express';
 import type { NodeContext } from '../context.js';
 import { createImagingOrder, submitImagingReport, type RadiologyDeps } from '../modules/radiology/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildRadiologyRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -24,7 +25,7 @@ export function buildRadiologyRouter(ctx: NodeContext): Router {
       const r = createImagingOrder(deps, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -36,7 +37,7 @@ export function buildRadiologyRouter(ctx: NodeContext): Router {
       const r = submitImagingReport(deps, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 

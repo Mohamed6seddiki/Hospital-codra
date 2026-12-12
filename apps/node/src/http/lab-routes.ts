@@ -11,6 +11,7 @@ import {
   type LabDeps,
 } from '../modules/lab/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildLabRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -30,7 +31,7 @@ export function buildLabRouter(ctx: NodeContext): Router {
       const r = createLabOrder(lab, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -42,7 +43,7 @@ export function buildLabRouter(ctx: NodeContext): Router {
       updateSpecimen(lab, actor, req.params.id!, req.body?.status, req.body?.reason);
       res.json({ ok: true });
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -54,7 +55,7 @@ export function buildLabRouter(ctx: NodeContext): Router {
       const r = submitLabResult(lab, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -66,7 +67,7 @@ export function buildLabRouter(ctx: NodeContext): Router {
       verifyLabResult(lab, actor, req.params.id!);
       res.json({ ok: true });
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 

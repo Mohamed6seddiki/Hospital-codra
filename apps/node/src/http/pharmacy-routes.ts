@@ -5,6 +5,7 @@ import { Router } from 'express';
 import type { NodeContext } from '../context.js';
 import { createMedicationRequest, dispenseMedication, type PharmacyDeps } from '../modules/pharmacy/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildPharmacyRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -24,7 +25,7 @@ export function buildPharmacyRouter(ctx: NodeContext): Router {
       const r = createMedicationRequest(deps, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -36,7 +37,7 @@ export function buildPharmacyRouter(ctx: NodeContext): Router {
       const r = dispenseMedication(deps, actor, req.body ?? {});
       res.json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 

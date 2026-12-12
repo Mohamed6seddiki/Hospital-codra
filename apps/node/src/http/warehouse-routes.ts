@@ -11,6 +11,7 @@ import {
   type WarehouseDeps,
 } from '../modules/warehouse/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildWarehouseRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -27,8 +28,7 @@ export function buildWarehouseRouter(ctx: NodeContext): Router {
       const result = registerInventoryItem(deps, actor, req.body ?? {});
       res.status(201).json(result);
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 
@@ -39,8 +39,7 @@ export function buildWarehouseRouter(ctx: NodeContext): Router {
       const result = registerInventoryBatch(deps, actor, req.body ?? {});
       res.status(201).json(result);
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 
@@ -51,8 +50,7 @@ export function buildWarehouseRouter(ctx: NodeContext): Router {
       const result = recordStockMovement(deps, actor, req.body ?? {});
       res.status(201).json(result);
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 
@@ -63,8 +61,7 @@ export function buildWarehouseRouter(ctx: NodeContext): Router {
       const stock = getWarehouseStock(deps, actor);
       res.json({ items: stock });
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 

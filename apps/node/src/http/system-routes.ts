@@ -5,16 +5,27 @@ import { Router } from 'express';
 import type { NodeContext } from '../context.js';
 import { verifyChains } from '../core/log-store.js';
 import { invokeBreakGlass } from '../core/authorize.js';
+import { moduleEnabled } from '../modules/admin/index.js';
 import type { AuthRequest } from './auth.js';
 
 export function buildSystemRouter(ctx: NodeContext): Router {
   const router = Router();
+  // Verifying both chains reads the whole log, and this route is public: cache it.
+  let cached: { at: number; value: ReturnType<typeof verifyChains> } | null = null;
 
   router.get('/system/health', (_req, res) => {
-    const { local, share } = verifyChains(ctx.db, ctx.keys.signingPubPem);
-    const queueDepth = (ctx.db.prepare(`SELECT COUNT(*) c FROM event_queue WHERE status IN ('PENDING','PROCESSING')`).get() as { c: number }).c;
+    if (!cached || Date.now() - cached.at > 15_000) {
+      cached = { at: Date.now(), value: verifyChains(ctx.db, ctx.keys.signingPubPem) };
+    }
+    const { local, share } = cached.value;
+    const handled = ctx.bus.handledModules();
+    const queueDepth = handled.length
+      ? (ctx.db.prepare(
+          `SELECT COUNT(*) c FROM event_queue WHERE status IN ('PENDING','PROCESSING') AND target_module IN (${handled.map(() => '?').join(',')})`,
+        ).get(...handled) as { c: number }).c
+      : 0;
     res.json({
-      modules: { admission: { enabled: true }, lab: { enabled: true }, pharmacy: { enabled: true } },
+      modules: { lab: { enabled: moduleEnabled(ctx.db, 'lab') }, network: { enabled: moduleEnabled(ctx.db, 'network') } },
       queue_depths: { event_queue: queueDepth },
       chain_status: { local_verified: local.verified, share_verified: share.verified },
       read_only: ctx.readOnly,

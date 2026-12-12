@@ -7,9 +7,10 @@ export default defineConfig({
   plugins: [react()],
   base: './',
   build: { chunkSizeWarningLimit: 600 },
+  test: { environment: 'jsdom', testTimeout: 30000, hookTimeout: 90000 },
   server: {
     proxy: {
-      '/api': { target: 'http://localhost:3000', changeOrigin: true },
+      '/api': { target: process.env.NODE_URL || 'http://localhost:3000', changeOrigin: true },
     },
   },
 })

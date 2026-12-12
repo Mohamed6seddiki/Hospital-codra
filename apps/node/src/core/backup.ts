@@ -1,25 +1,28 @@
 /**
  * Encrypted backup & restore (Phase 3.6).
  *
- * Backup: VACUUM INTO atomic snapshot → argon2id KDF → AES-256-GCM envelope.
- * Restore: decrypt → verifyChains() → rebuild-projections.
+ * Backup: VACUUM INTO atomic snapshot → scrypt KDF → AES-256-GCM envelope.
+ * Restore: decrypt → move any current database aside → verifyChains().
  *
  * Binary envelope format:
- *   [4 bytes magic "HBKP"]
- *   [16 bytes argon2 salt]
+ *   [4 bytes magic "HBK2"]
+ *   [16 bytes scrypt salt]
  *   [12 bytes AES-GCM IV]
- *   [32 bytes argon2-derived key (for verification)]
  *   [N bytes ciphertext (AES-256-GCM of the SQLite file)]
  *   [16 bytes GCM auth tag]
+ *
+ * The older "HBKP" format also stored the derived key after the IV, so anyone
+ * holding such a file can decrypt it. It is still readable, never written.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { verifyChains } from './log-store.js';
 import { loadOrGenerateKeys } from './keys.js';
 
-const MAGIC = Buffer.from('HBKP', 'utf8');
+const MAGIC = Buffer.from('HBK2', 'utf8');
+const LEGACY_MAGIC = Buffer.from('HBKP', 'utf8');
 const SALT_LEN = 16;
 const IV_LEN = 12;
 const KEY_LEN = 32;
@@ -78,8 +81,8 @@ export function createEncryptedBackup(
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const tag = cipher.getAuthTag();
 
-  // 3. Write the envelope: magic | salt | iv | key | ciphertext | tag
-  const envelope = Buffer.concat([MAGIC, salt, iv, key, ciphertext, tag]);
+  // 3. Write the envelope: magic | salt | iv | ciphertext | tag (never the key)
+  const envelope = Buffer.concat([MAGIC, salt, iv, ciphertext, tag]);
   writeFileSync(backupPath, envelope);
 
   // Clean up the raw snapshot.
@@ -110,22 +113,19 @@ export function restoreEncryptedBackup(
   const envelope = readFileSync(backupPath);
 
   // Parse the envelope.
-  if (envelope.subarray(0, 4).compare(MAGIC) !== 0) {
+  const magic = envelope.subarray(0, 4);
+  const legacy = magic.equals(LEGACY_MAGIC);
+  if (!legacy && !magic.equals(MAGIC)) {
     throw new Error('INVALID_BACKUP: bad magic bytes');
   }
   const salt = envelope.subarray(4, 4 + SALT_LEN);
   const iv = envelope.subarray(4 + SALT_LEN, 4 + SALT_LEN + IV_LEN);
-  const storedKey = envelope.subarray(4 + SALT_LEN + IV_LEN, 4 + SALT_LEN + IV_LEN + KEY_LEN);
   const tag = envelope.subarray(envelope.length - TAG_LEN);
-  const ciphertext = envelope.subarray(4 + SALT_LEN + IV_LEN + KEY_LEN, envelope.length - TAG_LEN);
+  const headerLen = 4 + SALT_LEN + IV_LEN + (legacy ? KEY_LEN : 0);
+  const ciphertext = envelope.subarray(headerLen, envelope.length - TAG_LEN);
 
-  // Derive the key and verify it matches the stored key.
+  // Decrypt; the GCM tag rejects a wrong passphrase or a damaged file.
   const key = deriveKey(passphrase, salt);
-  if (key.compare(storedKey) !== 0) {
-    throw new Error('WRONG_PASSPHRASE: derived key does not match stored key');
-  }
-
-  // Decrypt.
   const decipher = createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(tag);
   let plaintext: Buffer;
@@ -133,6 +133,12 @@ export function restoreEncryptedBackup(
     plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   } catch {
     throw new Error('DECRYPTION_FAILED: auth tag mismatch (corrupt backup or wrong passphrase)');
+  }
+
+  // Keep whatever is there now, and never leave an old WAL beside the new file.
+  const aside = `.before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  for (const suffix of ['', '-wal', '-shm']) {
+    if (existsSync(targetDbPath + suffix)) renameSync(targetDbPath + suffix, targetDbPath + aside + suffix);
   }
 
   // Write the restored DB.
