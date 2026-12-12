@@ -5,7 +5,9 @@ import { Router } from 'express';
 import type { NodeContext } from '../context.js';
 import { toggleModule, getModuleFlags, getAuditLog, getBreakGlassQueue, type AdminDeps } from '../modules/admin/index.js';
 import { createEncryptedBackup } from '../core/backup.js';
+import { authorize } from '../core/authorize.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildAdminRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -24,7 +26,7 @@ export function buildAdminRouter(ctx: NodeContext): Router {
       const r = toggleModule(deps, actor, req.params.name!, enabled);
       res.json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -32,6 +34,7 @@ export function buildAdminRouter(ctx: NodeContext): Router {
   router.get('/admin/modules', (req: AuthRequest, res) => {
     const actor = req.actor;
     if (!actor) return res.status(401).json({ error: 'authentication required' });
+    if (actor.role !== 'hospital_admin') return res.status(403).json({ error: 'forbidden' });
     res.json(getModuleFlags(ctx.db));
   });
 
@@ -44,7 +47,7 @@ export function buildAdminRouter(ctx: NodeContext): Router {
       const entries = getAuditLog(deps, actor, limit);
       res.json({ entries });
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -56,7 +59,7 @@ export function buildAdminRouter(ctx: NodeContext): Router {
       const entries = getBreakGlassQueue(deps, actor);
       res.json({ entries });
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -64,13 +67,16 @@ export function buildAdminRouter(ctx: NodeContext): Router {
   router.post('/admin/backup', async (req: AuthRequest, res) => {
     const actor = req.actor;
     if (!actor) return res.status(401).json({ error: 'authentication required' });
-    const { passphrase, output_dir } = req.body ?? {};
-    if (!passphrase) return res.status(400).json({ error: 'passphrase required' });
+    const { passphrase } = req.body ?? {};
+    if (typeof passphrase !== 'string' || passphrase.length < 8) return res.status(400).json({ error: 'passphrase of at least 8 characters required' });
+    const decision = authorize(ctx.db, ctx.keys.signingKeyPem, ctx.orgId, actor, 'backup', 'local_audit_break_glass');
+    if (!decision.allowed) return res.status(403).json({ error: 'forbidden' });
     try {
-      const result = createEncryptedBackup(ctx.db, passphrase, output_dir ?? './backups');
+      // The destination is server configuration, never client input.
+      const result = createEncryptedBackup(ctx.db, passphrase, process.env.BACKUP_DIR ?? './backups');
       res.json(result);
     } catch (e) {
-      res.status(500).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 

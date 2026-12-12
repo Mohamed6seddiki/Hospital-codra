@@ -1,50 +1,51 @@
-import React, { useRef } from 'react'
-import { useHospital } from '../lib/store.jsx'
-import { USERS, PERMS } from '../lib/perms.js'
-import { Button, Callout, Card, PageHeader } from '../components/ui.jsx'
-import { fmtDateTime } from '../lib/util.js'
+import React, { useState } from 'react'
+import { useApp, useAction, useQuery, ROLE_LABEL } from '../lib/store.jsx'
+import { post } from '../lib/api.js'
+import { Button, Card, Field, Input, Loaded, PageHeader, Table } from '../components/ui.jsx'
 
 export default function Admin() {
-  const { s, a } = useHospital()
-  const file = useRef(null)
-  const onFile = (e) => {
-    const f = e.target.files?.[0]
-    if (!f) return
-    f.text().then((t) => { try { const j = JSON.parse(t); if (j.version !== 1) throw new Error(); a.restore(j); a.toast('Restored from backup') } catch { a.toast('That file is not a valid backup') } })
-    e.target.value = ''
-  }
+  const { network, refreshNetwork, can } = useApp()
+  const users = useQuery('/users', { every: 0 })
+  const [passphrase, setPassphrase] = useState('')
+  const [saved, setSaved] = useState('')
+  const [run, busy] = useAction()
+  const toggle = (name, enabled, done) => run(() => post(`/admin/modules/${name}/toggle`, { enabled }), { done, then: refreshNetwork })
+
   return (
     <>
-      <PageHeader title="Admin" sub="Accounts, roles, backups and recovery for this hospital." />
-      <div className="grid xl:grid-cols-2 gap-5">
-        <Card className="!p-0 overflow-x-auto xl:col-span-2">
-          <h2 className="font-bold p-4 pb-2">Accounts and what each role can open</h2>
-          <table className="tbl">
-            <thead><tr><th>Name</th><th>Role</th><th>Second step</th><th>Can open</th></tr></thead>
-            <tbody>{USERS.map((u) => <tr key={u.id}><td>{u.name}</td><td>{u.roleLabel}</td><td>{u.role === 'admin' ? 'On' : 'Off'}</td><td className="text-[14px]">{PERMS[u.role].join(', ')}</td></tr>)}</tbody>
-          </table>
-          <p className="text-sm text-slate-soft p-4 pt-2">The hospital admin keeps the system running but cannot read patient files. Access is limited by role and logged.</p>
-        </Card>
+      <PageHeader title="Admin" sub="Accounts, backups and outage drills." />
+      <div className="grid lg:grid-cols-2 gap-5 mb-5 items-start">
+        {network && can('local_audit_break_glass:toggle') && (
+          <Card>
+            <h2 className="font-bold text-lg mb-1">Outage drill</h2>
+            <p className="text-slate-soft mb-3">These switches really stop delivery and lab release on this server. Every change is logged.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span>Outside network: <strong>{network.isolated ? 'cut' : 'connected'}</strong></span>
+              <Button variant={network.isolated ? 'primary' : 'secondary'} busy={busy} onClick={() => toggle('network', network.isolated, network.isolated ? 'Network restored' : 'Network cut')}>{network.isolated ? 'Restore network' : 'Cut network'}</Button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-mist">
+              <span>Lab service: <strong>{network.lab_enabled ? 'running' : 'stopped'}</strong></span>
+              <Button variant={network.lab_enabled ? 'secondary' : 'primary'} busy={busy} onClick={() => toggle('lab', !network.lab_enabled, network.lab_enabled ? 'Lab service stopped' : 'Lab service restored')}>{network.lab_enabled ? 'Stop lab service' : 'Restore lab service'}</Button>
+            </div>
+          </Card>
+        )}
         <Card>
-          <h2 className="font-bold text-lg mb-2">Backup and restore</h2>
-          <p className="mb-3">Last backup: {s.lastBackupAt ? fmtDateTime(s.lastBackupAt) : 'none yet'}. Store backups on an encrypted drive kept off site.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => { a.backup(); a.toast('Backup downloaded') }}>Create backup</Button>
-            <Button variant="secondary" onClick={() => file.current?.click()}>Restore from file</Button>
-            <input ref={file} type="file" accept="application/json" className="hidden" onChange={onFile} aria-label="Backup file" />
-          </div>
-          <div className="mt-3"><Callout tone="hold">Restoring replaces all data on this instance. Peers will bring it up to date after.</Callout></div>
-        </Card>
-        <Card>
-          <h2 className="font-bold text-lg mb-2">Troubleshooting</h2>
-          <ul className="list-disc pl-5 space-y-1 text-[15px]">
-            <li>Node bar says peers are unreachable: check the hospital network cable and switch, then open Network.</li>
-            <li>Items stay "Waiting for peers": open Sync to see attempts. They send by themselves when enough hospitals are reachable.</li>
-            <li>Audit shows a gap: stop and call the security officer. Do not restore over it.</li>
-            <li>Screen is slow: close other browser tabs. Target is 4 GB of memory.</li>
-          </ul>
+          <h2 className="font-bold text-lg mb-1">Encrypted backup</h2>
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(() => post('/admin/backup', { passphrase }), { done: 'Backup created on the server', then: (r) => { setPassphrase(''); setSaved(r.path ?? r.backupPath ?? r.file ?? '') } }) }}>
+            <Field label="Passphrase" hint="At least 8 characters. Without it the backup cannot be restored."><Input required minLength={8} type="password" autoComplete="new-password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></Field>
+            <Button type="submit" busy={busy}>Back up now</Button>
+            {saved && <p className="text-sm font-mono break-all">{saved}</p>}
+          </form>
         </Card>
       </div>
+      <h2 className="font-bold text-lg mb-2">Accounts</h2>
+      <Loaded q={users}>
+        {(d) => (
+          <Table label="Accounts" head={['Name', 'Username', 'Role', 'Department']}>
+            {d.users.map((u) => <tr key={u.username}><td>{u.name}</td><td className="font-mono text-sm">{u.username}</td><td>{ROLE_LABEL[u.role] ?? u.role}</td><td>{u.department?.replace(/_/g, ' ')}</td></tr>)}
+          </Table>
+        )}
+      </Loaded>
     </>
   )
 }

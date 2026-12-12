@@ -11,7 +11,8 @@
     "dev": "tsx watch src/index.ts",
     "start": "node --import tsx src/index.ts",
     "restore-backup": "tsx src/db/restore-backup.ts",
-    "rebuild-projections": "tsx src/db/rebuild.ts"
+    "rebuild-projections": "tsx src/db/rebuild.ts",
+    "seed:demo": "tsx src/seed/demo-data.ts"
   },
   "dependencies": {
     "@hospital/shared": "*",

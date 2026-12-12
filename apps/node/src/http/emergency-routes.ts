@@ -5,6 +5,7 @@ import { Router } from 'express';
 import type { NodeContext } from '../context.js';
 import { emergencyIntake, linkEmergencyIdentity, type EmergencyDeps } from '../modules/emergency/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildEmergencyRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -25,7 +26,7 @@ export function buildEmergencyRouter(ctx: NodeContext): Router {
       const r = emergencyIntake(deps, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -41,7 +42,7 @@ export function buildEmergencyRouter(ctx: NodeContext): Router {
       });
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 

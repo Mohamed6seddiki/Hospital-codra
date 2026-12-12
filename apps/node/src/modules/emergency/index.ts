@@ -33,6 +33,10 @@ export function emergencyIntake(
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'patient_demographics');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
+  if (!['male', 'female', 'unknown'].includes(input.sex)) throw new Error('INVALID_SEX: male, female or unknown');
+  if (!['red', 'yellow', 'green', 'blue'].includes(input.triage_level)) throw new Error('INVALID_TRIAGE: red, yellow, green or blue');
+  if (!input.approx_age_or_notes?.trim()) throw new Error('NOTES_REQUIRED: give an approximate age or a note');
+
   const patientId = ulid();
   // Generate a unique temporary MRN: EMG-<ulid suffix>
   const mrn = `EMG-${patientId.slice(-8).toUpperCase()}`;

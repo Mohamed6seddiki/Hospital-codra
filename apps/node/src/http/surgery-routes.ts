@@ -5,6 +5,7 @@ import { Router } from 'express';
 import type { NodeContext } from '../context.js';
 import { scheduleProcedure, markOrReady, postOpHandover, type SurgeryDeps } from '../modules/surgery/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildSurgeryRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -24,7 +25,7 @@ export function buildSurgeryRouter(ctx: NodeContext): Router {
       const r = scheduleProcedure(deps, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -36,7 +37,7 @@ export function buildSurgeryRouter(ctx: NodeContext): Router {
       markOrReady(deps, actor, req.params.id!, req.body?.checklist ?? {});
       res.json({ ok: true });
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -48,7 +49,7 @@ export function buildSurgeryRouter(ctx: NodeContext): Router {
       const r = postOpHandover(deps, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 

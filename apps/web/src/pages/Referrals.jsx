@@ -1,61 +1,95 @@
 import React, { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
-import { useHospital } from '../lib/store.jsx'
-import { Button, Card, Field, Input, PageHeader, Select, StateChip, Textarea, patientOf } from '../components/ui.jsx'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { useApp, useAction, useQuery } from '../lib/store.jsx'
+import { post } from '../lib/api.js'
+import { Button, Callout, Card, Check2, Dialog, Field, Loaded, PageHeader, PatientSelect, Select, StateChip, Table, Textarea } from '../components/ui.jsx'
 import { ago } from '../lib/util.js'
 
 export default function Referrals() {
-  const { s, a, can, ds } = useHospital()
-  const nav = useNavigate()
-  const [tab, setTab] = useState(can('referral.create') ? 'out' : 'in')
-  const [open, setOpen] = useState(false)
-  const [f, setF] = useState({ patientId: '1024', to: 'B', urgency: 'Urgent', reason: '', summary: '' })
-  const list = s.referrals.filter((r) => r.direction === tab)
+  const { can, network } = useApp()
+  const [params] = useSearchParams()
+  const q = useQuery('/referrals', { every: 5000 })
+  const canSend = can('referral_packet:propose')
+  const [tab, setTab] = useState(canSend ? 'out' : 'in')
+  const [open, setOpen] = useState(Boolean(params.get('patient')))
+
   return (
     <>
       <PageHeader title="Referrals" sub="Sending a patient's summary and results to another hospital, and receiving them here."
-        action={can('referral.create') && <Button onClick={() => setOpen(!open)}>New referral</Button>} />
-      {open && (
-        <Card className="mb-5">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <Field label="Patient"><Select value={f.patientId} onChange={(e) => setF({ ...f, patientId: e.target.value })}>{s.patients.map((p) => <option key={p.id} value={p.id}>{p.name}, Patient {p.id}</option>)}</Select></Field>
-            <Field label="Receiving hospital"><Select value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })}>{s.hospitals.filter((h) => h.id !== s.siteId).map((h) => <option key={h.id} value={h.id}>{h.name}, {h.city}</option>)}</Select></Field>
-            <Field label="Urgency"><Select value={f.urgency} onChange={(e) => setF({ ...f, urgency: e.target.value })}><option>Urgent</option><option>Routine</option></Select></Field>
-            <Field label="Reason"><Input value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
-            <Field label="Summary for the receiving team" className="sm:col-span-2"><Textarea value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></Field>
-          </div>
-          <div className="flex gap-2 mt-3">
-            <Button disabled={!f.reason || !f.summary} onClick={() => { const id = a.createReferral(f); nav(`/referrals/${id}`) }}>Create draft</Button>
-            <Button variant="text" onClick={() => setOpen(false)}>Cancel</Button>
-          </div>
-        </Card>
-      )}
-      <div role="tablist" className="flex gap-2 mb-4">
+        action={canSend && !open && <Button onClick={() => setOpen(true)}>New referral</Button>} />
+      {canSend && open && <NewReferral peers={network?.peers ?? []} initial={params.get('patient') ?? ''} onClose={() => setOpen(false)} />}
+      <div role="group" aria-label="Direction" className="flex gap-2 mb-4">
         {[['out', 'Outgoing'], ['in', 'Incoming']].map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`px-4 min-h-[44px] rounded-field font-bold border-2 ${tab === k ? 'bg-sea text-white border-sea' : 'border-stale bg-paper'}`}>{l}</button>
+          <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)} className={`px-4 min-h-[44px] rounded-field font-bold border-2 ${tab === k ? 'bg-sea text-white border-sea' : 'border-stale bg-paper'}`}>{l}</button>
         ))}
       </div>
-      {list.length === 0 ? <p className="text-slate-soft">No {tab === 'out' ? 'outgoing' : 'incoming'} referrals. {tab === 'out' ? 'Create one with New referral.' : 'They appear here when another hospital sends one.'}</p> : (
-        <div className="bg-paper rounded-card border border-mist overflow-x-auto">
-          <table className="tbl">
-            <thead><tr><th>Referral</th><th>Patient</th><th>{tab === 'out' ? 'To' : 'From'}</th><th>Urgency</th><th>Created</th><th>State</th><th><span className="sr-only">Open</span></th></tr></thead>
-            <tbody>
-              {list.map((r) => {
-                const v = ds({ state: r.state, origin: tab === 'in' ? r.from : s.siteId, verifiedAt: r.createdAt, detail: r.detail })
-                return (
-                  <tr key={r.id}>
-                    <td className="font-mono text-sm">{r.id}</td>
-                    <td>{patientOf(s, r.patientId)?.name}</td>
-                    <td>Hospital {tab === 'out' ? r.to : r.from}</td><td>{r.urgency}</td><td>{ago(r.createdAt)} ago</td>
-                    <td><StateChip state={v.state} detail={v.detail} /></td>
-                    <td><Link to={`/referrals/${r.id}`} className="font-bold text-sea underline underline-offset-4 min-h-[44px] inline-flex items-center">Open</Link></td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <Loaded q={q}>
+        {({ referrals }) => (
+          <Table label="Referrals" head={['Patient', tab === 'out' ? 'To' : 'From', 'Created', 'Answer', 'State', '']}
+            empty={tab === 'out' ? 'No outgoing referrals. Create one with New referral.' : 'No incoming referrals. They appear here when another hospital sends one.'}>
+            {referrals.filter((r) => r.direction === tab).map((r) => (
+              <tr key={r.referral_id}>
+                <td>{r.patient?.name ?? r.patient?.mrn}</td>
+                <td>{r.org_name}</td>
+                <td className="whitespace-nowrap">{ago(r.at)}</td>
+                <td>{r.response === 'accepted' ? 'Accepted' : r.response === 'declined' ? 'Declined' : 'Not yet'}</td>
+                <td><StateChip state={r.state} detail={r.detail} /></td>
+                <td><Link to={`/referrals/${r.referral_id}`} className="font-bold text-sea underline underline-offset-4 min-h-[44px] inline-flex items-center">Open</Link></td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Loaded>
     </>
+  )
+}
+
+function NewReferral({ peers, initial, onClose }) {
+  const nav = useNavigate()
+  const [f, setF] = useState({ patient_id: initial, target_org_id: '', summary: '', results: [] })
+  const [confirm, setConfirm] = useState(false)
+  const [run, busy] = useAction()
+  const record = useQuery(f.patient_id ? `/patients/${f.patient_id}/record` : null, { every: 0 })
+  const released = record.data?.entries.filter((e) => e.result_id) ?? []
+  const target = peers.find((p) => p.org_id === f.target_org_id)
+  const toggle = (id) => setF({ ...f, results: f.results.includes(id) ? f.results.filter((x) => x !== id) : [...f.results, id] })
+
+  const send = () => run(
+    () => post('/referrals', { patient_id: f.patient_id, target_org_id: f.target_org_id, attached_result_ids: f.results, summary: f.summary }),
+    { done: 'Referral saved and queued for delivery', then: (r) => nav(`/referrals/${r.referralId}`) },
+  )
+
+  return (
+    <Card className="mb-5">
+      {!peers.length && <Callout tone="hold">No partner hospital is configured, so a referral cannot be addressed yet.</Callout>}
+      <form onSubmit={(e) => { e.preventDefault(); setConfirm(true) }} className="grid sm:grid-cols-2 gap-3">
+        <PatientSelect value={f.patient_id} onChange={(patient_id) => setF({ ...f, patient_id, results: [] })} />
+        <Field label="Receiving hospital">
+          <Select required value={f.target_org_id} onChange={(e) => setF({ ...f, target_org_id: e.target.value })}>
+            <option value="">Choose a hospital</option>
+            {peers.map((p) => <option key={p.org_id} value={p.org_id}>{p.name}{p.reachable ? '' : ' (unreachable now)'}</option>)}
+          </Select>
+        </Field>
+        <Field label="Reason and summary for the receiving team" className="sm:col-span-2"><Textarea required value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></Field>
+        <fieldset className="sm:col-span-2">
+          <legend className="font-bold text-[15px] mb-1">Released lab results to attach</legend>
+          {!f.patient_id && <p className="text-slate-soft">Choose a patient first.</p>}
+          {f.patient_id && record.data && !released.length && <p className="text-slate-soft">No released results. Only verified results can be attached.</p>}
+          {released.map((e) => <Check2 key={e.id} label={`${e.title}: ${e.body}`} checked={f.results.includes(e.result_id)} onChange={() => toggle(e.result_id)} />)}
+        </fieldset>
+        <div className="flex gap-2">
+          <Button type="submit" disabled={!f.patient_id || !f.target_org_id || !f.summary.trim()}>Review and send</Button>
+          <Button variant="text" onClick={onClose}>Cancel</Button>
+        </div>
+      </form>
+      <Dialog open={confirm} onClose={() => setConfirm(false)} title={`Send to ${target?.name ?? ''}`}>
+        <p className="mb-4">This shares the patient's identity and allergies, your summary, and {f.results.length} selected result{f.results.length === 1 ? '' : 's'} with {target?.name}. Logged.</p>
+        {target && !target.reachable && <div className="mb-4"><Callout tone="hold">That hospital is not reachable. The referral will wait and send automatically.</Callout></div>}
+        <div className="flex gap-2">
+          <Button busy={busy} onClick={send}>Send referral</Button>
+          <Button variant="text" onClick={() => setConfirm(false)}>Cancel</Button>
+        </div>
+      </Dialog>
+    </Card>
   )
 }

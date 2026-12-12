@@ -26,6 +26,7 @@ export function toggleModule(
 ): { module: string; enabled: boolean } {
   const { db, signingKeyPem, orgId } = deps;
   const decision = authorize(db, signingKeyPem, orgId, actor, 'toggle', 'local_audit_break_glass');
+  if (!['lab', 'network'].includes(moduleName)) throw new Error('UNKNOWN_MODULE: only lab and network can be switched');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
   // Ensure the module_flags table exists.
@@ -71,6 +72,11 @@ export function getModuleFlags(db: Database.Database): Record<string, boolean> {
   return flags;
 }
 
+/** Whether a module is switched on (default yes). */
+export function moduleEnabled(db: Database.Database, name: string): boolean {
+  return getModuleFlags(db)[name] !== false;
+}
+
 /**
  * Get the audit log (LOCAL chain entries of type Audit, BreakGlass, ModuleToggled).
  */
@@ -78,25 +84,29 @@ export function getAuditLog(
   deps: AdminDeps,
   actor: Actor,
   limit = 50,
-): Array<{ entryId: string; type: string; payload: unknown; authorId: string; createdAt: string }> {
+): Array<{ entryId: string; type: string; payload: unknown; authorId: string; author: string | null; role: string | null; createdAt: string }> {
   const { db, signingKeyPem, orgId } = deps;
   const decision = authorize(db, signingKeyPem, orgId, actor, 'read', 'local_audit_break_glass');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
   const rows = db.prepare(
-    `SELECT le.entry_id, le.type, le.author_id, le.created_at, ep.payload_json
+    `SELECT le.entry_id, le.type, le.author_id, le.created_at, ep.payload_json,
+            coalesce(u.display_name, u.username) AS author, u.role
      FROM log_entries le
      JOIN entry_payloads ep ON ep.entry_id = le.entry_id
+     LEFT JOIN users u ON u.user_id = le.author_id
      WHERE le.type IN ('Audit', 'BreakGlass', 'ModuleToggled')
      ORDER BY le.seq DESC
      LIMIT ?`,
-  ).all(limit) as Array<{ entry_id: string; type: string; author_id: string; created_at: string; payload_json: string }>;
+  ).all(Math.min(Math.max(Number.isFinite(limit) ? Math.trunc(limit) : 50, 1), 500)) as Array<{ entry_id: string; type: string; author_id: string; created_at: string; payload_json: string; author: string | null; role: string | null }>;
 
   return rows.map((r) => ({
     entryId: r.entry_id,
     type: r.type,
     payload: JSON.parse(r.payload_json),
     authorId: r.author_id,
+    author: r.author,
+    role: r.role,
     createdAt: r.created_at,
   }));
 }

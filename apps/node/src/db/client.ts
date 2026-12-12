@@ -32,6 +32,24 @@ export function openDb(options: DbOptions = {}): Database.Database {
   const schemaSql = readFileSync(join(__dirname, 'schema.sql'), 'utf8');
   db.exec(schemaSql);
 
+  // Databases created before display names existed.
+  const userColumns = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  if (!userColumns.some((c) => c.name === 'display_name')) {
+    db.exec('ALTER TABLE users ADD COLUMN display_name TEXT');
+  }
+
+  // Databases created before beds could be reserved: SQLite cannot alter a CHECK, so rebuild.
+  const beds = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'beds'").get() as { sql: string };
+  if (!beds.sql.includes("'reserved'")) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE beds RENAME TO beds_old');
+      // Only the beds statement: the rest of the schema file cannot run inside a transaction.
+      db.exec(schemaSql.match(/CREATE TABLE IF NOT EXISTS beds \([\s\S]*?\n\);/)![0]);
+      db.exec('INSERT INTO beds (bed_id, ward_id, status, encounter_id) SELECT bed_id, ward_id, status, encounter_id FROM beds_old');
+      db.exec('DROP TABLE beds_old');
+    })();
+  }
+
   return db;
 }
 

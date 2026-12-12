@@ -11,6 +11,10 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - ORG_ID=org-hospital-a
+      - ORG_NAME=Hospital A
+      - PEERS=org-hospital-b=http://hospital-node-b:3000
+      - PEER_TOKEN=${PEER_TOKEN:?set PEER_TOKEN to a long random secret}
+      - BACKUP_DIR=/var/lib/hospital-node/backups
       - DB_PATH=/var/lib/hospital-node/hospital.db
       - KEYS_DIR=/etc/hospital-node/keys
       - ENTRY=apps/node/src/index.ts
@@ -36,6 +40,10 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - ORG_ID=org-hospital-b
+      - ORG_NAME=Hospital B
+      - PEERS=org-hospital-a=http://hospital-node-a:3000
+      - PEER_TOKEN=${PEER_TOKEN:?set PEER_TOKEN to a long random secret}
+      - BACKUP_DIR=/var/lib/hospital-node/backups
       - DB_PATH=/var/lib/hospital-node/hospital.db
       - KEYS_DIR=/etc/hospital-node/keys
       - ENTRY=apps/node/src/index.ts

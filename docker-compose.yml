@@ -12,6 +12,7 @@ services:
       - PORT=3000
       - DB_PATH=/var/lib/hospital-node/hospital.db
       - KEYS_DIR=/etc/hospital-node/keys
+      - BACKUP_DIR=/var/lib/hospital-node/backups
       - ENTRY=apps/node/src/index.ts
     volumes:
       - hospital-data:/var/lib/hospital-node

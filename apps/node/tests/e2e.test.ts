@@ -51,6 +51,8 @@ describe('Gate 2.A — end-to-end clinical journey', () => {
     env.db.prepare(`INSERT INTO beds (bed_id, ward_id, status) VALUES ('ICU-01', 'ICU', 'free')`).run();
 
     // 2. Admit.
+    // Admission requires the responsible doctor to be a real account.
+    env.db.prepare("INSERT INTO users (user_id, username, role, department, password_hash) VALUES (?, 'physician', 'physician', 'admission', '')").run(physician.userId);
     const admit = admitPatient(admission, physician, { patient_id: reg.patientId, ward_id: 'ICU', attending_id: physician.userId, bed_id: 'ICU-01' });
     expect(admit.encounterId).toBeTruthy();
 

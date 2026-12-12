@@ -1,65 +1,49 @@
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout.jsx'
-import { useHospital } from './lib/store.jsx'
+import { useApp } from './lib/store.jsx'
 import { AccessDenied } from './components/ui.jsx'
+import { NAV } from './lib/nav.js'
 import Login from './pages/Login.jsx'
 import Queue from './pages/Queue.jsx'
 
-const Admission = lazy(() => import('./pages/Admission.jsx'))
-const Beds = lazy(() => import('./pages/Beds.jsx'))
+const PAGES = {
+  admission: lazy(() => import('./pages/Admission.jsx')),
+  emergency: lazy(() => import('./pages/Emergency.jsx')),
+  beds: lazy(() => import('./pages/Beds.jsx')),
+  surgery: lazy(() => import('./pages/Surgery.jsx')),
+  pharmacy: lazy(() => import('./pages/Pharmacy.jsx')),
+  lab: lazy(() => import('./pages/Lab.jsx')),
+  radiology: lazy(() => import('./pages/Radiology.jsx')),
+  referrals: lazy(() => import('./pages/Referrals.jsx')),
+  network: lazy(() => import('./pages/Network.jsx')),
+  sync: lazy(() => import('./pages/Sync.jsx')),
+  audit: lazy(() => import('./pages/Audit.jsx')),
+  admin: lazy(() => import('./pages/Admin.jsx')),
+}
 const PatientFile = lazy(() => import('./pages/PatientFile.jsx'))
-const Surgery = lazy(() => import('./pages/Surgery.jsx'))
-const Pharmacy = lazy(() => import('./pages/Pharmacy.jsx'))
-const Lab = lazy(() => import('./pages/Lab.jsx'))
-const Radiology = lazy(() => import('./pages/Radiology.jsx'))
-const Emergency = lazy(() => import('./pages/Emergency.jsx'))
-const Maternity = lazy(() => import('./pages/Maternity.jsx'))
-const Referrals = lazy(() => import('./pages/Referrals.jsx'))
 const ReferralDetail = lazy(() => import('./pages/ReferralDetail.jsx'))
-const NetworkPage = lazy(() => import('./pages/Network.jsx'))
-const Sync = lazy(() => import('./pages/Sync.jsx'))
-const Audit = lazy(() => import('./pages/Audit.jsx'))
-const Admin = lazy(() => import('./pages/Admin.jsx'))
-const Demo = lazy(() => import('./pages/Demo.jsx'))
 
 function Guard({ perms, children }) {
-  const { can, a } = useHospital()
-  if (perms && !can(...perms)) return <AccessDenied onMount={() => a.deny('Restricted screen')} />
-  return children
+  const { can } = useApp()
+  return perms && !can(...perms) ? <AccessDenied /> : children
 }
 
 export default function App() {
-  const { user } = useHospital()
-  if (!user) {
-    return (
-      <Routes>
-        <Route path="*" element={<Login />} />
-      </Routes>
-    )
-  }
+  const { user, starting } = useApp()
+  if (starting) return <p className="p-6">Loading…</p>
+  if (!user) return <Login />
   return (
     <Suspense fallback={<p className="p-6">Loading…</p>}>
       <Routes>
-        <Route path="/login" element={<Navigate to="/" replace />} />
         <Route element={<Layout />}>
           <Route index element={<Queue />} />
-          <Route path="admission" element={<Guard perms={['admission', 'admission.search']}><Admission /></Guard>} />
-          <Route path="emergency" element={<Guard perms={['emergency']}><Emergency /></Guard>} />
-          <Route path="beds" element={<Guard perms={['beds.view', 'beds.manage']}><Beds /></Guard>} />
-          <Route path="patients/:id" element={<PatientFile />} />
-          <Route path="surgery" element={<Guard perms={['surgery.view', 'surgery.manage']}><Surgery /></Guard>} />
-          <Route path="maternity" element={<Guard perms={['maternity']}><Maternity /></Guard>} />
-          <Route path="pharmacy" element={<Guard perms={['pharm.manage', 'pharm.view', 'pharm.request']}><Pharmacy /></Guard>} />
-          <Route path="lab" element={<Guard perms={['lab.manage', 'lab.order', 'lab.partner']}><Lab /></Guard>} />
-          <Route path="radiology" element={<Guard perms={['rad.manage', 'rad.order']}><Radiology /></Guard>} />
-          <Route path="referrals" element={<Guard perms={['referral.create', 'referral.view']}><Referrals /></Guard>} />
-          <Route path="referrals/:id" element={<Guard perms={['referral.create', 'referral.view']}><ReferralDetail /></Guard>} />
-          <Route path="network" element={<Guard perms={['network.view', 'admin']}><NetworkPage /></Guard>} />
-          <Route path="sync" element={<Guard perms={['sync.view', 'admin']}><Sync /></Guard>} />
-          <Route path="audit" element={<Guard perms={['audit']}><Audit /></Guard>} />
-          <Route path="admin" element={<Guard perms={['admin']}><Admin /></Guard>} />
-          <Route path="demo" element={<Demo />} />
+          {NAV.filter((n) => PAGES[n.key]).map((n) => {
+            const Page = PAGES[n.key]
+            return <Route key={n.key} path={n.key} element={<Guard perms={n.perms}><Page /></Guard>} />
+          })}
+          <Route path="patients/:id" element={<Guard perms={['patient_demographics:read']}><PatientFile /></Guard>} />
+          <Route path="referrals/:id" element={<Guard perms={['referral_packet:read']}><ReferralDetail /></Guard>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

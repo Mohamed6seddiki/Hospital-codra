@@ -11,11 +11,14 @@ import {
   resolveIdentityLink,
   admitPatient,
   updateBed,
+  movePatient,
+  dischargePatient,
   createReferral,
   buildPrintableTransferSummary,
   type AdmissionDeps,
 } from '../modules/admission/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildAdmissionRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -37,21 +40,8 @@ export function buildAdmissionRouter(ctx: NodeContext): Router {
       const r = registerPatient(admission, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
-  });
-
-  // Authenticated read of a patient (audited).
-  router.get('/patients/:id', (req: AuthRequest, res) => {
-    const actor = req.actor;
-    if (!actor) return res.status(401).json({ error: 'authentication required' });
-    const decision = authorize(ctx.db, ctx.keys.signingKeyPem, ctx.orgId, actor, 'read', 'patient_demographics', {
-      patientId: req.params.id,
-    });
-    if (!decision.allowed) return res.status(403).json({ error: 'forbidden', reason: decision.reason });
-    const patient = ctx.db.prepare('SELECT * FROM patients WHERE patient_id = ?').get(req.params.id);
-    if (!patient) return res.status(404).json({ error: 'not found' });
-    res.json(patient);
   });
 
   // Search patients (FR-2).
@@ -65,16 +55,33 @@ export function buildAdmissionRouter(ctx: NodeContext): Router {
     res.json(searchPatients(admission, actor, { mrn: name ?? undefined, patient_key: national_id ?? undefined }));
   });
 
+  // Authenticated read of a patient (audited). Declared after /patients/search.
+  router.get('/patients/:id', (req: AuthRequest, res) => {
+    const actor = req.actor;
+    if (!actor) return res.status(401).json({ error: 'authentication required' });
+    const decision = authorize(ctx.db, ctx.keys.signingKeyPem, ctx.orgId, actor, 'read', 'patient_demographics', {
+      patientId: req.params.id,
+    });
+    if (!decision.allowed) return res.status(403).json({ error: 'forbidden', reason: decision.reason });
+    const patient = ctx.db.prepare('SELECT * FROM patients WHERE patient_id = ?').get(req.params.id);
+    if (!patient) return res.status(404).json({ error: 'not found' });
+    res.json(patient);
+  });
+
   // --- Identity links ---
   // Resolve an identity link (FR-3).
   router.post('/identity-links/:id/resolve', (req: AuthRequest, res) => {
     const actor = req.actor;
     if (!actor) return res.status(401).json({ error: 'authentication required' });
     try {
-      const r = resolveIdentityLink(admission, actor, req.params.id!, req.body?.national_id, req.body?.dob);
-      res.json(r);
+      const { resolution, note } = req.body ?? {};
+      if (resolution !== 'confirmed' && resolution !== 'disputed') {
+        return res.status(400).json({ error: "resolution must be 'confirmed' or 'disputed'" });
+      }
+      resolveIdentityLink(admission, actor, req.params.id!, resolution, note);
+      res.json({ ok: true });
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -87,7 +94,7 @@ export function buildAdmissionRouter(ctx: NodeContext): Router {
       const r = admitPatient(admission, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 
@@ -97,10 +104,36 @@ export function buildAdmissionRouter(ctx: NodeContext): Router {
     const actor = req.actor;
     if (!actor) return res.status(401).json({ error: 'authentication required' });
     try {
-      updateBed(admission, actor, req.params.id!, req.body?.status, req.body?.patient_id ?? null);
+      const bed = ctx.db.prepare('SELECT status FROM beds WHERE bed_id = ?').get(req.params.id) as { status: string } | undefined;
+      // Occupied beds are only freed by move or discharge, so no admission is orphaned.
+      if (bed?.status === 'occupied') return res.status(400).json({ error: 'BED_OCCUPIED: move or discharge the patient first' });
+      if (req.body?.status === 'occupied') return res.status(400).json({ error: 'INVALID_STATUS: admit a patient to occupy a bed' });
+      updateBed(admission, actor, req.params.id!, req.body?.status, null);
       res.json({ ok: true });
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
+    }
+  });
+
+  router.post('/beds/:id/move', (req: AuthRequest, res) => {
+    const actor = req.actor;
+    if (!actor) return res.status(401).json({ error: 'authentication required' });
+    try {
+      movePatient(admission, actor, req.params.id!, req.body?.to_bed_id);
+      res.json({ ok: true });
+    } catch (e) {
+      sendError(res, e);
+    }
+  });
+
+  router.post('/encounters/:id/discharge', (req: AuthRequest, res) => {
+    const actor = req.actor;
+    if (!actor) return res.status(401).json({ error: 'authentication required' });
+    try {
+      dischargePatient(admission, actor, req.params.id!);
+      res.json({ ok: true });
+    } catch (e) {
+      sendError(res, e);
     }
   });
 
@@ -113,7 +146,7 @@ export function buildAdmissionRouter(ctx: NodeContext): Router {
       const r = createReferral(admission, actor, req.body ?? {});
       res.status(201).json(r);
     } catch (e) {
-      res.status(400).json({ error: (e as Error).message });
+      sendError(res, e);
     }
   });
 

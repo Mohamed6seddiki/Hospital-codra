@@ -1,126 +1,191 @@
-import React, { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useHospital } from '../lib/store.jsx'
-import { Button, Callout, Card, Field, Input, PageHeader, Select, StateChip, Textarea } from '../components/ui.jsx'
-import { initials } from '../lib/util.js'
+import React, { useEffect, useState } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useApp, useAction, useQuery } from '../lib/store.jsx'
+import { api, post } from '../lib/api.js'
+import { Allergies, Button, Callout, Card, Field, Input, PageHeader, PatientSelect, Select } from '../components/ui.jsx'
+
+const BLANK = { name: '', birth_date: '', sex: 'female', phone: '', emergency_contact: '', national_id: '', allergies: '' }
 
 export default function Admission() {
-  const { s, a, can, agree } = useHospital()
-  const [q, setQ] = useState('')
-  const [sel, setSel] = useState(null)
-  const [reg, setReg] = useState(false)
-  const [form, setForm] = useState({ name: '', dob: '', sex: 'Female', phone: '', emergencyContact: '' })
-  const [dup, setDup] = useState(null)
-  const [adm, setAdm] = useState({ ward: 'Medicine', bedId: '', reason: '', team: 'Medicine team' })
-  const [done, setDone] = useState(null)
-
-  const term = q.trim().toLowerCase()
-  const results = term
-    ? s.patients.filter((p) => p.name.toLowerCase().includes(term) || p.id.includes(term) || p.phone.replace(/\s/g, '').includes(term.replace(/\s/g, '')))
-    : []
-  const wards = [...new Set(s.beds.map((b) => b.ward))]
-  const freeBeds = s.beds.filter((b) => b.ward === adm.ward && b.status === 'free')
-  const patient = s.patients.find((p) => p.id === sel)
-
-  const tryRegister = () => {
-    if (!form.name || !form.dob) return
-    const n = form.name.trim().toLowerCase()
-    const local = s.patients.find((p) => p.name.toLowerCase() === n)
-    const peer = s.peerRecords.find((p) => p.name.toLowerCase() === n)
-    if (local || peer) { setDup({ local, peer }); return }
-    finish()
-  }
-  const finish = (peerId) => {
-    const id = a.registerPatient(form)
-    if (peerId) a.linkIdentity(id, peerId)
-    setSel(id); setReg(false); setDup(null)
-    a.toast('Patient registered')
-  }
+  const { can } = useApp()
+  const [params] = useSearchParams()
+  const prefill = useLocation().state?.prefill
+  const [selected, setSelected] = useState(params.get('patient') ?? '')
+  const [version, setVersion] = useState(0)
 
   return (
     <>
       <PageHeader title="Admission" sub="Find the patient first. Register only if there is no match." />
-      <div className="grid lg:grid-cols-2 gap-5">
+      <div className="grid lg:grid-cols-2 gap-5 items-start">
         <div className="space-y-4">
-          <Card>
-            <Field label="Find patient" hint="Search by name, national ID, phone or patient ID. Opening a record is logged.">
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="" aria-label="Find patient" />
-            </Field>
-            {term && (
-              <ul className="mt-3 divide-y divide-mist">
-                {results.length === 0 && <li className="py-3 text-slate-soft">No match. You can register a new patient.</li>}
-                {results.map((p) => (
-                  <li key={p.id} className="py-3 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-bold">{initials(p.name)} born {p.dob.slice(0, 4)}</div>
-                      <div className="text-sm text-slate-soft font-mono">Patient {p.id}</div>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button variant="secondary" onClick={() => { setSel(p.id); a.audit({ action: 'patient.select', target: `Patient ${p.id}` }) }}>Select</Button>
-                      {can('patient.read') && <Link className="inline-flex items-center min-h-[44px] px-2 text-sea underline underline-offset-4 font-bold" to={`/patients/${p.id}`}>Open file</Link>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="mt-3"><Button variant="text" onClick={() => setReg(true)}>Register new patient</Button></div>
-          </Card>
-
-          {reg && (
-            <Card>
-              <h2 className="text-lg font-bold mb-3">Register new patient</h2>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <Field label="Full name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-                <Field label="Date of birth"><Input type="date" value={form.dob} onChange={(e) => setForm({ ...form, dob: e.target.value })} /></Field>
-                <Field label="Sex"><Select value={form.sex} onChange={(e) => setForm({ ...form, sex: e.target.value })}><option>Female</option><option>Male</option></Select></Field>
-                <Field label="Phone (optional)"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
-                <Field label="Emergency contact (optional)" className="sm:col-span-2"><Input value={form.emergencyContact} onChange={(e) => setForm({ ...form, emergencyContact: e.target.value })} /></Field>
-              </div>
-              {dup && (
-                <div className="mt-4"><Callout tone="hold">
-                  <p className="font-bold">Possible duplicate</p>
-                  {dup.local && <p>Hospital A already has {initials(dup.local.name)} born {dup.local.dob.slice(0, 4)} (Patient {dup.local.id}). Matching: name.</p>}
-                  {dup.peer && <p>A peer hospital has a similar record: {initials(dup.peer.name)}, {dup.peer.origin === 'B' ? 'Hospital B' : dup.peer.origin}, record {dup.peer.id}. {agree ? 'Link after verification.' : 'Peers are not reachable. Linking will be held until they confirm.'}</p>}
-                  <div className="flex flex-wrap gap-2 mt-3">
-                    {dup.local && <Button onClick={() => { setSel(dup.local.id); setReg(false); setDup(null) }}>This is the same person</Button>}
-                    {!dup.local && dup.peer && <Button onClick={() => finish(dup.peer.id)}>This is the same person</Button>}
-                    <Button variant="secondary" onClick={() => finish()}>Different person</Button>
-                  </div>
-                </Callout></div>
-              )}
-              <div className="flex gap-2 mt-4">
-                <Button onClick={tryRegister} disabled={!form.name || !form.dob}>Register patient</Button>
-                <Button variant="text" onClick={() => { setReg(false); setDup(null) }}>Cancel</Button>
-              </div>
-            </Card>
+          <Find onSelect={setSelected} />
+          {can('patient_demographics:propose') && (
+            <Register prefill={prefill} onDone={(id) => { setSelected(id); setVersion((v) => v + 1) }} onExisting={setSelected} />
           )}
         </div>
-
-        <Card>
-          <h2 className="text-lg font-bold mb-3">Record admission</h2>
-          {!patient ? (
-            <p className="text-slate-soft">Select a patient to record an admission.</p>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-[18px] font-bold">{patient.name} <span className="font-mono text-sm text-slate-soft">Patient {patient.id}</span></p>
-              {patient.allergies.length > 0 && <Callout tone="alarm">Allergies: {patient.allergies.join(', ')}</Callout>}
-              <div className="grid sm:grid-cols-2 gap-3">
-                <Field label="Ward"><Select value={adm.ward} onChange={(e) => setAdm({ ...adm, ward: e.target.value, bedId: '', team: `${e.target.value} team` })}>{wards.map((w) => <option key={w}>{w}</option>)}</Select></Field>
-                <Field label="Bed" hint={freeBeds.length ? '' : `No beds free in ${adm.ward}. Check another ward or request a transfer.`}>
-                  <Select value={adm.bedId} onChange={(e) => setAdm({ ...adm, bedId: e.target.value })}><option value="">Choose a bed</option>{freeBeds.map((b) => <option key={b.id}>{b.id}</option>)}</Select>
-                </Field>
-              </div>
-              <Field label="Responsible team"><Input value={adm.team} onChange={(e) => setAdm({ ...adm, team: e.target.value })} /></Field>
-              <Field label="Reason for admission"><Textarea value={adm.reason} onChange={(e) => setAdm({ ...adm, reason: e.target.value })} /></Field>
-              <div className="flex flex-wrap gap-2 items-center">
-                <Button disabled={!adm.bedId || !adm.reason} onClick={() => { const id = a.admit({ patientId: patient.id, ...adm }); setDone(id); a.toast('Admission recorded') }}>Record admission</Button>
-                <Button variant="secondary" disabled={!done} onClick={() => a.handOver(patient.id, adm.team)}>Hand over to {adm.team}</Button>
-              </div>
-              {done && (() => { const e = s.entries.find((x) => x.id === done); return e ? <StateChip state={e.state} detail={e.detail} /> : null })()}
-            </div>
-          )}
-        </Card>
+        {can('admission_encounter_bed:propose') && <Admit key={version} patientId={selected} onSelect={setSelected} />}
       </div>
     </>
+  )
+}
+
+function Find({ onSelect }) {
+  const [term, setTerm] = useState('')
+  const [debounced, setDebounced] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(term.trim()), 250)
+    return () => clearTimeout(t)
+  }, [term])
+  const q = useQuery(debounced.length >= 2 ? `/patients/find?q=${encodeURIComponent(debounced)}` : null, { every: 0 })
+
+  return (
+    <Card>
+      <Field label="Find patient" hint="Name, record number, phone or national ID. At least 2 characters. Opening a file is logged.">
+        <Input type="search" value={term} onChange={(e) => setTerm(e.target.value)} />
+      </Field>
+      {q.error && <p className="text-alarm mt-2">{q.error.message}</p>}
+      {q.data && (
+        <ul className="mt-3 divide-y divide-mist">
+          {q.data.patients.length === 0 && <li className="py-3 text-slate-soft">No match. You can register a new patient.</li>}
+          {q.data.patients.map((p) => (
+            <li key={p.patient_id} className="py-3 flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold">{p.initials}{p.birth_year ? ` born ${p.birth_year}` : ''}</div>
+                <div className="text-sm text-slate-soft font-mono">{p.mrn}</div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="secondary" onClick={() => onSelect(p.patient_id)}>Select</Button>
+                <Link className="inline-flex items-center min-h-[44px] px-2 text-sea underline underline-offset-4 font-bold" to={`/patients/${p.patient_id}`}>Open file</Link>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function Register({ prefill, onDone, onExisting }) {
+  const [open, setOpen] = useState(Boolean(prefill))
+  const [f, setF] = useState({ ...BLANK, ...prefill })
+  const [matches, setMatches] = useState(null)
+  const [run, busy] = useAction()
+  const set = (k) => (e) => { setF({ ...f, [k]: e.target.value }); setMatches(null) }
+
+  const create = async () => {
+    const r = await post('/patients', {
+      ...f,
+      birth_date: f.birth_date || null,
+      national_id: f.national_id || null,
+      allergies: f.allergies.split(',').map((s) => s.trim()).filter(Boolean),
+    })
+    onDone(r.patientId)
+    setF(BLANK)
+    setMatches(null)
+    setOpen(false)
+    return true
+  }
+  const registerAnyway = () => run(create, { done: 'Patient registered' })
+
+  // Look for the same person first; only register straight away when nothing matches.
+  const submit = (e) => {
+    e.preventDefault()
+    run(async () => {
+      const found = await api(`/patients/find?q=${encodeURIComponent(f.name.trim())}`)
+      if (found.patients.length) { setMatches(found.patients); return false }
+      return create()
+    }, { done: (created) => (created ? 'Patient registered' : null) })
+  }
+
+  if (!open) return <Button variant="secondary" onClick={() => setOpen(true)}>Register new patient</Button>
+  return (
+    <Card>
+      <h2 className="text-lg font-bold mb-3">Register new patient</h2>
+      <form onSubmit={submit}>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Full name"><Input required value={f.name} onChange={set('name')} /></Field>
+          <Field label="Date of birth"><Input required type="date" max={new Date().toISOString().slice(0, 10)} value={f.birth_date} onChange={set('birth_date')} /></Field>
+          <Field label="Sex"><Select value={f.sex} onChange={set('sex')}><option value="female">Female</option><option value="male">Male</option><option value="unknown">Unknown</option></Select></Field>
+          <Field label="National ID (optional)"><Input value={f.national_id} onChange={set('national_id')} /></Field>
+          <Field label="Phone (optional)"><Input type="tel" value={f.phone} onChange={set('phone')} /></Field>
+          <Field label="Emergency contact (optional)"><Input value={f.emergency_contact} onChange={set('emergency_contact')} /></Field>
+          <Field label="Allergies (optional)" hint="Separate with commas." className="sm:col-span-2"><Input value={f.allergies} onChange={set('allergies')} /></Field>
+        </div>
+        {matches && (
+          <div className="mt-4"><Callout tone="hold">
+            <p className="font-bold">Possible duplicate</p>
+            {matches.map((m) => (
+              <p key={m.patient_id} className="flex flex-wrap items-center gap-2">
+                {m.initials}{m.birth_year ? ` born ${m.birth_year}` : ''}, <span className="font-mono">{m.mrn}</span>
+                <Button variant="text" onClick={() => { onExisting(m.patient_id); setMatches(null); setOpen(false) }}>This is the same person</Button>
+              </p>
+            ))}
+            <Button variant="secondary" className="mt-2" busy={busy} onClick={registerAnyway}>Different person, register anyway</Button>
+          </Callout></div>
+        )}
+        <div className="flex gap-2 mt-4">
+          <Button type="submit" busy={busy}>Register patient</Button>
+          <Button variant="text" onClick={() => { setOpen(false); setMatches(null) }}>Cancel</Button>
+        </div>
+      </form>
+    </Card>
+  )
+}
+
+function Admit({ patientId, onSelect }) {
+  const board = useQuery('/beds/board')
+  const staff = useQuery('/staff', { every: 0 })
+  const chosen = useQuery(patientId ? `/patients/options?id=${encodeURIComponent(patientId)}` : null, { every: 0 })
+  const [f, setF] = useState({ ward_id: '', bed_id: '', attending_id: '' })
+  const [admitted, setAdmitted] = useState(null)
+  const [run, busy] = useAction()
+  const patient = chosen.data?.patients.find((p) => p.patient_id === patientId)
+  const beds = board.data?.beds ?? []
+  const free = beds.filter((b) => b.ward_id === f.ward_id && (b.status === 'free' || b.status === 'reserved'))
+  const current = beds.find((b) => b.patient_id === patientId)
+
+  const submit = (e) => {
+    e.preventDefault()
+    run(() => post('/encounters', { patient_id: patientId, ...f }), {
+      done: 'Admission recorded',
+      then: async (r) => { setAdmitted(r.bedId); setF({ ward_id: '', bed_id: '', attending_id: '' }); await board.reload() },
+    })
+  }
+
+  return (
+    <Card>
+      <h2 className="text-lg font-bold mb-3">Record admission</h2>
+      <form onSubmit={submit} className="space-y-3">
+        <PatientSelect key={patientId} value={patientId} onChange={(id) => { onSelect(id); setAdmitted(null) }} />
+        <Allergies list={patient?.allergies} />
+        {current ? (
+          <Callout tone={admitted ? 'ok' : 'info'}>Admitted, bed <strong className="font-mono">{current.bed_id}</strong>. <Link className="underline font-bold" to="/beds">Open the bed board</Link></Callout>
+        ) : (
+          <>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Ward">
+                <Select required value={f.ward_id} onChange={(e) => setF({ ...f, ward_id: e.target.value, bed_id: '' })}>
+                  <option value="">Choose a ward</option>
+                  {board.data?.wards.map((w) => <option key={w.ward_id} value={w.ward_id}>{w.name}</option>)}
+                </Select>
+              </Field>
+              <Field label="Bed" hint={f.ward_id && !free.length ? 'No beds free here. Check another ward or request a transfer.' : undefined}>
+                <Select required value={f.bed_id} onChange={(e) => setF({ ...f, bed_id: e.target.value })}>
+                  <option value="">Choose a bed</option>
+                  {free.map((b) => <option key={b.bed_id} value={b.bed_id}>{b.bed_id}{b.status === 'reserved' ? ' (reserved)' : ''}</option>)}
+                </Select>
+              </Field>
+            </div>
+            <Field label="Responsible doctor">
+              <Select required value={f.attending_id} onChange={(e) => setF({ ...f, attending_id: e.target.value })}>
+                <option value="">Choose a doctor</option>
+                {staff.data?.physicians.map((p) => <option key={p.user_id} value={p.user_id}>{p.name}</option>)}
+              </Select>
+            </Field>
+            <Button type="submit" busy={busy} disabled={!patientId}>Record admission</Button>
+          </>
+        )}
+      </form>
+    </Card>
   )
 }

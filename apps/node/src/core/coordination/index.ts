@@ -68,7 +68,7 @@ export class SyncOrchestrator {
     private readonly localOrgId: string,
   ) {}
 
-  async drainOutbox(targetPeerOrgId?: string): Promise<{ sent: number; failed: number }> {
+  async drainOutbox(targetPeerOrgId?: string, headers: Record<string, string> = {}): Promise<{ sent: number; failed: number }> {
     const pending = pullPendingOutbox(this.db, targetPeerOrgId);
     let sent = 0;
     let failed = 0;
@@ -87,8 +87,9 @@ export class SyncOrchestrator {
         }
         const res = await fetch(`${peer.endpoint_url}/api/v1/sync/push`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...headers },
           body: JSON.stringify({ source_org_id: this.localOrgId, entries: [pkt] }),
+          signal: AbortSignal.timeout(5000),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 

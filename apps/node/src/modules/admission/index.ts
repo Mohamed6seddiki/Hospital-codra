@@ -29,12 +29,16 @@ export function registerPatient(
   deps: AdmissionDeps,
   actor: Actor,
   input: {
-    mrn: string;
+    mrn?: string;
     sex: 'male' | 'female' | 'other' | 'unknown';
     birth_date?: string | null;
     national_id?: string | null;
     is_temporary?: boolean;
     notes?: string;
+    name?: string;
+    phone?: string;
+    emergency_contact?: string;
+    allergies?: string[];
   },
 ): { patientId: string; patientKey: string } {
   const { db, signingKeyPem, orgId, patientLocalSaltHex, bus } = deps;
@@ -43,6 +47,8 @@ export function registerPatient(
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
   const patientId = randomUUID();
+  const mrn = input.mrn?.trim() || `MRN-${patientId.slice(0, 8).toUpperCase()}`;
+  if (db.prepare('SELECT 1 FROM patients WHERE mrn = ?').get(mrn)) throw new Error('DUPLICATE_MRN: that record number is already used');
   const patientKey = computePatientKey(input.national_id ?? null, input.birth_date ?? null, patientLocalSaltHex ?? '');
 
   db.prepare(
@@ -50,13 +56,17 @@ export function registerPatient(
      VALUES (?, ?, ?, ?, ?)`,
   ).run(
     patientId,
-    input.mrn,
+    mrn,
     patientKey || null,
     JSON.stringify({
       sex: input.sex,
       birth_date: input.birth_date ?? null,
       national_id: input.national_id ?? null,
       notes: input.notes ?? null,
+      name: input.name ?? null,
+      phone: input.phone ?? null,
+      emergency_contact: input.emergency_contact ?? null,
+      allergies: input.allergies ?? [],
     }),
     input.is_temporary ? 1 : 0,
   );
@@ -67,13 +77,13 @@ export function registerPatient(
     orgId,
     patientId,
     type: 'PatientRegistered',
-    payload: { patient_id: patientId, mrn: input.mrn, is_temporary: input.is_temporary ?? false },
+    payload: { patient_id: patientId, mrn, is_temporary: input.is_temporary ?? false },
     authorId: actor.userId,
     shareClass: 'LOCAL_ONLY',
   });
 
   // Emit the domain event (idempotency key derived from the patient id).
-  bus.publish('admission', 'PatientRegistered', { patientId, mrn: input.mrn, isTemporary: input.is_temporary ?? false }, `patient-registered-${patientId}`);
+  bus.publish('admission', 'PatientRegistered', { patientId, mrn, isTemporary: input.is_temporary ?? false }, `patient-registered-${patientId}`);
 
   return { patientId, patientKey };
 }
@@ -160,6 +170,21 @@ export function admitPatient(
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'admission_encounter_bed');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
+  if (!db.prepare('SELECT 1 FROM patients WHERE patient_id = ?').get(input.patient_id)) throw new Error('NOT_FOUND: patient');
+  if (!input.ward_id) throw new Error('WARD_REQUIRED: choose a ward');
+  if (db.prepare("SELECT 1 FROM encounters WHERE patient_id = ? AND status = 'active'").get(input.patient_id)) {
+    throw new Error('ALREADY_ADMITTED: this patient already has an active admission');
+  }
+  if (!db.prepare("SELECT 1 FROM users WHERE user_id = ? AND role = 'physician'").get(input.attending_id)) {
+    throw new Error('ATTENDING_REQUIRED: choose the responsible doctor');
+  }
+  if (input.bed_id) {
+    const bed = db.prepare('SELECT status, ward_id FROM beds WHERE bed_id = ?').get(input.bed_id) as { status: string; ward_id: string } | undefined;
+    if (!bed) throw new Error('NOT_FOUND: bed');
+    if (bed.ward_id !== input.ward_id) throw new Error('BED_NOT_IN_WARD: that bed belongs to another ward');
+    if (bed.status !== 'free' && bed.status !== 'reserved') throw new Error(`BED_NOT_FREE: bed ${input.bed_id} is ${bed.status}`);
+  }
+
   const encounterId = ulid();
   const admittedAt = new Date().toISOString();
   db.prepare(
@@ -215,14 +240,16 @@ export function updateBed(
   deps: AdmissionDeps,
   actor: Actor,
   bedId: string,
-  status: 'free' | 'occupied' | 'cleaning' | 'blocked',
+  status: 'free' | 'occupied' | 'cleaning' | 'reserved' | 'blocked',
   encounterId?: string | null,
 ): void {
   const { db, signingKeyPem, orgId } = deps;
   const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'admission_encounter_bed');
   if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
 
-  db.prepare('UPDATE beds SET status = ?, encounter_id = ? WHERE bed_id = ?').run(status, encounterId ?? null, bedId);
+  if (!['free', 'occupied', 'cleaning', 'reserved', 'blocked'].includes(status)) throw new Error('INVALID_STATUS: unknown bed status');
+  const changed = db.prepare('UPDATE beds SET status = ?, encounter_id = ? WHERE bed_id = ?').run(status, encounterId ?? null, bedId);
+  if (changed.changes === 0) throw new Error('NOT_FOUND: bed');
 
   appendEntry(db, signingKeyPem, {
     chainId: 'LOCAL',
@@ -233,6 +260,52 @@ export function updateBed(
     authorId: actor.userId,
     shareClass: 'LOCAL_ONLY',
   });
+}
+
+/**
+ * Move an admitted patient to another free bed; the old bed goes to cleaning.
+ */
+export function movePatient(deps: AdmissionDeps, actor: Actor, fromBedId: string, toBedId: string): void {
+  const { db, signingKeyPem, orgId } = deps;
+  const decision = authorize(db, signingKeyPem, orgId, actor, 'propose', 'admission_encounter_bed');
+  if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
+
+  db.transaction(() => {
+    const from = db.prepare('SELECT encounter_id FROM beds WHERE bed_id = ?').get(fromBedId) as { encounter_id: string | null } | undefined;
+    const to = db.prepare('SELECT status, ward_id FROM beds WHERE bed_id = ?').get(toBedId) as { status: string; ward_id: string } | undefined;
+    if (!from?.encounter_id) throw new Error('NOT_OCCUPIED: no patient in that bed');
+    if (!to) throw new Error('NOT_FOUND: bed');
+    if (to.status !== 'free' && to.status !== 'reserved') throw new Error(`BED_NOT_FREE: bed ${toBedId} is ${to.status}`);
+    db.prepare("UPDATE beds SET status = 'occupied', encounter_id = ? WHERE bed_id = ?").run(from.encounter_id, toBedId);
+    db.prepare("UPDATE beds SET status = 'cleaning', encounter_id = NULL WHERE bed_id = ?").run(fromBedId);
+    db.prepare('UPDATE encounters SET ward_id = ? WHERE encounter_id = ?').run(to.ward_id, from.encounter_id);
+    const enc = db.prepare('SELECT patient_id FROM encounters WHERE encounter_id = ?').get(from.encounter_id) as { patient_id: string };
+    appendEntry(db, signingKeyPem, {
+      chainId: 'LOCAL', orgId, patientId: enc.patient_id, type: 'BedAssigned',
+      payload: { bed_id: toBedId, from_bed_id: fromBedId, encounter_id: from.encounter_id, status: 'occupied' },
+      authorId: actor.userId, shareClass: 'LOCAL_ONLY',
+    });
+  }).immediate();
+}
+
+/**
+ * Discharge: close the encounter and send its bed to cleaning.
+ */
+export function dischargePatient(deps: AdmissionDeps, actor: Actor, encounterId: string): void {
+  const { db, signingKeyPem, orgId } = deps;
+  const decision = authorize(db, signingKeyPem, orgId, actor, 'supersede', 'admission_encounter_bed');
+  if (!decision.allowed) throw new Error(`FORBIDDEN: ${decision.reason}`);
+
+  db.transaction(() => {
+    const enc = db.prepare("SELECT patient_id FROM encounters WHERE encounter_id = ? AND status = 'active'").get(encounterId) as { patient_id: string } | undefined;
+    if (!enc) throw new Error('NOT_FOUND: active admission');
+    db.prepare("UPDATE encounters SET status = 'discharged' WHERE encounter_id = ?").run(encounterId);
+    db.prepare("UPDATE beds SET status = 'cleaning', encounter_id = NULL WHERE encounter_id = ?").run(encounterId);
+    appendEntry(db, signingKeyPem, {
+      chainId: 'LOCAL', orgId, patientId: enc.patient_id, type: 'EncounterDischarged',
+      payload: { encounter_id: encounterId }, authorId: actor.userId, shareClass: 'LOCAL_ONLY',
+    });
+  }).immediate();
 }
 
 /**
@@ -256,9 +329,33 @@ export function createReferral(
     if (result.status !== 'verified') throw new Error(`LAB_RESULT_NOT_VERIFIED: ${resultId}`);
   }
 
+  const patient = db.prepare('SELECT mrn, demographics_json FROM patients WHERE patient_id = ?').get(input.patient_id) as
+    | { mrn: string; demographics_json: string }
+    | undefined;
+  if (!patient) throw new Error('NOT_FOUND: patient');
+  if (!input.target_org_id || input.target_org_id === orgId) throw new Error('INVALID_TARGET: choose another hospital');
+
+  // The receiving hospital has none of our rows, so the packet carries what was consented to share.
+  const demographics = JSON.parse(patient.demographics_json) as Record<string, unknown>;
+  const attachedResults = input.attached_result_ids.map((resultId) => {
+    const row = db.prepare(
+      'SELECT r.values_json, o.test_codes FROM results r JOIN orders o ON o.order_id = r.order_id WHERE r.result_id = ? AND r.patient_id = ?',
+    ).get(resultId, input.patient_id) as { values_json: string; test_codes: string } | undefined;
+    if (!row) throw new Error(`WRONG_PATIENT: result ${resultId} belongs to another patient`);
+    return { result_id: resultId, test_codes: JSON.parse(row.test_codes) as string[], values: row.values_json };
+  });
+
   const referralId = ulid();
   const payload = {
     referral_id: referralId,
+    patient: {
+      mrn: patient.mrn,
+      name: demographics.name ?? null,
+      sex: demographics.sex ?? null,
+      birth_date: demographics.birth_date ?? null,
+      allergies: demographics.allergies ?? [],
+    },
+    results: attachedResults,
     patient_id: input.patient_id,
     target_org_id: input.target_org_id,
     attached_result_ids: input.attached_result_ids,

@@ -94,6 +94,8 @@ export const PERMISSION_MATRIX: Record<Resource, Partial<Record<Action, readonly
   },
   local_audit_break_glass: {
     read: ['hospital_admin'],
+    toggle: ['hospital_admin'],
+    backup: ['hospital_admin'],
     break_glass: ['physician', 'radiology_or_staff'],
   },
   warehouse_inventory: {

@@ -8,7 +8,8 @@
  * 5. Assert verifyChains() succeeds and entry counts match.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, existsSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, unlinkSync, readFileSync, readdirSync } from 'node:fs';
+import { scryptSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -109,6 +110,24 @@ describe('Gate 3.A: Backup & Restore Drill', () => {
       const p = dbPath + suffix;
       if (existsSync(p)) unlinkSync(p);
     }
+  });
+
+  it('does not put the key in the file, and keeps the database it replaces', () => {
+    db.prepare(`INSERT INTO patients (patient_id, mrn, demographics_json) VALUES ('p1', 'MRN-1', '{"name":"Synthetic"}')`).run();
+    const backup = createEncryptedBackup(db, PASSPHRASE, join(dir, 'backups'));
+
+    const file = readFileSync(backup.backupPath);
+    const salt = file.subarray(4, 20);
+    const key = scryptSync(PASSPHRASE, salt, 32, { N: 16384, r: 8, p: 1 });
+    expect(file.includes(key)).toBe(false);
+
+    db.prepare('DELETE FROM patients').run();
+    closeDb(db);
+    restoreEncryptedBackup(backup.backupPath, PASSPHRASE, dbPath, keysDir);
+
+    db = new Database(dbPath);
+    expect(db.prepare('SELECT demographics_json FROM patients').get()).toEqual({ demographics_json: '{"name":"Synthetic"}' });
+    expect(readdirSync(dir).some((f) => f.startsWith('test.db.before-restore-'))).toBe(true);
   });
 
   it('rejects restore with wrong passphrase', () => {

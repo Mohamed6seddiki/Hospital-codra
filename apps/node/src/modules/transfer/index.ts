@@ -108,7 +108,7 @@ export function acceptTransfer(deps: TransferDeps, actor: Actor, transferId: str
       const bed = deps.db
         .prepare(`SELECT bed_id, status FROM beds WHERE bed_id = ?`)
         .get(input.bed_id) as { bed_id: string; status: string } | undefined;
-      if (!bed || bed.status !== 'available') {
+      if (!bed || bed.status !== 'free') {
         throw new Error(`Bed ${input.bed_id} is not available`);
       }
       deps.db.prepare(`UPDATE beds SET status = 'reserved' WHERE bed_id = ?`).run(input.bed_id);

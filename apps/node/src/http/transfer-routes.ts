@@ -12,6 +12,7 @@ import {
   type TransferDeps,
 } from '../modules/transfer/index.js';
 import type { AuthRequest } from './auth.js';
+import { sendError } from './errors.js';
 
 export function buildTransferRouter(ctx: NodeContext): Router {
   const router = Router();
@@ -27,8 +28,7 @@ export function buildTransferRouter(ctx: NodeContext): Router {
     try {
       res.status(201).json(createTransfer(deps, actor, req.body ?? {}));
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 
@@ -38,8 +38,7 @@ export function buildTransferRouter(ctx: NodeContext): Router {
     try {
       res.json(acceptTransfer(deps, actor, String(req.params.id), req.body ?? {}));
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 
@@ -49,8 +48,7 @@ export function buildTransferRouter(ctx: NodeContext): Router {
     try {
       res.json(rejectTransfer(deps, actor, String(req.params.id), req.body ?? {}));
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 
@@ -60,8 +58,7 @@ export function buildTransferRouter(ctx: NodeContext): Router {
     try {
       res.json(departTransfer(deps, actor, String(req.params.id)));
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 
@@ -71,8 +68,7 @@ export function buildTransferRouter(ctx: NodeContext): Router {
     try {
       res.json(arriveTransfer(deps, actor, String(req.params.id)));
     } catch (e) {
-      const msg = (e as Error).message;
-      res.status(msg.includes('Forbidden') ? 403 : 400).json({ error: msg });
+      sendError(res, e);
     }
   });
 

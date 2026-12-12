@@ -1,72 +1,84 @@
 import React from 'react'
-import { useHospital } from '../lib/store.jsx'
-import { Button, Callout, Card, Empty, PageHeader, StateChip } from '../components/ui.jsx'
-import { fmtDateTime, fmtTime } from '../lib/util.js'
+import { Link } from 'react-router-dom'
+import { useApp, useAction, useQuery } from '../lib/store.jsx'
+import { post } from '../lib/api.js'
+import { Button, Card, Empty, Loaded, PageHeader, StateChip, Table } from '../components/ui.jsx'
+import { fmtDateTime } from '../lib/util.js'
 
-function Compare({ d, onPick, can }) {
-  const side = (x, key) => (
-    <div className="border-2 border-mist rounded-card p-3">
-      <p className="font-bold">{x.origin}</p>
-      <p className="my-1">{x.value}</p>
-      <p className="text-sm text-slate-soft">{x.author}, {fmtDateTime(x.at)}</p>
-      {can && !d.resolved && <Button className="mt-2" variant="secondary" onClick={() => onPick(key)}>Keep this version</Button>}
-    </div>
-  )
-  return (
-    <div className="edge edge-disputed">
-      <h3 className="font-bold mb-2">{d.kind} for Patient {d.patientId}: two versions</h3>
-      <div className="grid sm:grid-cols-2 gap-3">{side(d.a, 'a')}{side(d.b, 'b')}</div>
-      {d.resolved && <p className="mt-2 text-verified font-bold">Resolved. Kept the {d.choice === 'a' ? d.a.origin : d.b.origin} version. Recorded in the audit trail.</p>}
-    </div>
-  )
+const WHAT = {
+  Referral: 'Referral', ReferralResponse: 'Referral answer', PatientTransferProposed: 'Transfer request',
+  PatientTransferAccepted: 'Transfer accepted', PatientTransferRejected: 'Transfer rejected',
+  PatientTransferDeparted: 'Patient departed', PatientTransferArrived: 'Patient arrived',
 }
+const LINK_STATE = { confirmed: ['final', 'Confirmed'], disputed: ['disputed', 'Recorded as different people'], suspected: ['held', 'Waiting for admissions'] }
 
 export default function Sync() {
-  const { s, a, can, agree } = useHospital()
-  const adm = can('admission', 'admin')
-  const m = s.sync.summary
-  const held = s.entries.filter((e) => e.state === 'held')
+  const { can, network, refreshNetwork } = useApp()
+  const links = useQuery(can('identity_links:read') ? '/identity-links' : null)
+  const [run, busy] = useAction()
+  const resolve = (link, resolution) => run(() => post(`/identity-links/${link.link_id}/resolve`, { resolution }), {
+    done: resolution === 'confirmed' ? 'Identity confirmed' : 'Marked as different people',
+    then: links.reload,
+  })
+
   return (
     <>
-      <PageHeader title="Sync" sub="Changes waiting for peers, what was delivered, and anything that needs a person." />
-      {s.sync.running && <div className="mb-4"><Callout tone="info">Sending {s.sync.progress?.total} queued changes…</Callout></div>}
-      {m && !s.sync.running && (
-        <div className="mb-4"><Callout tone="ok">Last reconciliation at {fmtTime(m.at)}: {m.sent} sent, {m.dupCreated} duplicates created, {m.dupBlocked} repeated delivery ignored, {m.review} needs review. Took {(s.sync.lastMs / 1000).toFixed(1)} s.</Callout></div>
-      )}
-      <Card className="!p-0 overflow-x-auto mb-5">
-        <h2 className="font-bold p-4 pb-2">Outbox</h2>
-        {s.outbox.length === 0 ? <div className="px-4"><Empty>Nothing queued. Changes are sent as soon as hospitals agree.</Empty></div> : (
-          <table className="tbl">
-            <thead><tr><th>What</th><th>To</th><th>Attempts</th><th>State</th><th>Created</th></tr></thead>
-            <tbody>
-              {[...s.outbox].reverse().slice(0, 30).map((e) => (
-                <tr key={e.id}>
-                  <td>{e.summary}<div className="font-mono text-xs text-slate-soft">{e.id}</div></td>
-                  <td>{e.to}</td><td>{e.attempts}{e.state === 'queued' && ' (retrying)'}</td>
-                  <td><StateChip state={e.state === 'queued' ? 'pending' : 'final'} detail={e.state === 'queued' ? (e.kind === 'lab-order' ? 'Waiting for the lab' : 'Waiting for peers') : `Delivered ${fmtTime(e.sentAt)}`} /></td>
-                  <td>{fmtTime(e.createdAt)}</td>
-                </tr>
+      <PageHeader title="Sync" sub="Changes waiting to reach other hospitals, and disagreements that need a person." />
+      {can('sync_coordination:read') && network && (
+        <>
+          <h2 className="font-bold text-lg mb-2">Outbox</h2>
+          <Table label="Outbox" head={['What', 'To', 'Created', 'Failed attempts', 'State']} empty="Nothing has been sent to other hospitals yet.">
+            {network.outbox.map((o) => (
+              <tr key={o.outbox_id}>
+                <td>{WHAT[o.type] ?? o.type}</td><td>{o.target_name}</td><td>{fmtDateTime(o.created_at)}</td><td>{o.attempts}</td>
+                <td><StateChip state={o.status === 'PENDING' ? 'pending' : 'final'} detail={o.status === 'PENDING' ? 'Waiting' : 'Delivered'} /></td>
+              </tr>
+            ))}
+          </Table>
+          {network.conflicts.length > 0 && (
+            <div className="mt-6 space-y-3">
+              <h2 className="font-bold text-lg">Conflicting updates</h2>
+              {network.conflicts.map((c) => (
+                <Card key={c.conflict_id}>
+                  <StateChip state="disputed" />
+                  <p className="font-mono text-sm break-all my-2">{c.entry_id_a} and {c.entry_id_b}</p>
+                  {can('sync_coordination:resolve') && <Button busy={busy} onClick={() => run(() => post(`/sync/conflicts/${c.conflict_id}/resolve`, { notes: 'Reviewed' }), { done: 'Marked as reviewed', then: refreshNetwork })}>Mark as reviewed</Button>}
+                </Card>
               ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
-
-      <h2 className="font-bold text-lg mb-2">Needs review</h2>
-      <div className="space-y-4">
-        {s.disputes.length === 0 && <Empty>Nothing needs review.</Empty>}
-        {s.disputes.map((d) => <Compare key={d.id} d={d} can={adm} onPick={(k) => a.resolveDispute(d.id, k)} />)}
-        {held.map((e) => (
-          <Card key={e.id}>
-            <div className="edge edge-held">
-              <p className="font-bold">{e.title}, Patient {e.patientId}</p>
-              <p className="text-slate-soft">Held because peers could not confirm it. An admissions clerk or doctor can confirm it once enough hospitals are reachable.</p>
-              {adm || can('patient.write') ? <Button className="mt-2" disabled={!agree} onClick={() => a.confirmHeld(e.id)}>Confirm now</Button> : null}
-              {!agree && <p className="text-sm text-hold mt-1">Not enough hospitals reachable yet.</p>}
             </div>
-          </Card>
-        ))}
-      </div>
+          )}
+        </>
+      )}
+      {can('identity_links:read') && (
+        <div className="mt-6">
+          <h2 className="font-bold text-lg mb-2">Identity checks</h2>
+          <Loaded q={links}>
+            {(d) => d.links.length === 0 ? <Empty>No identities are waiting for a check.</Empty> : (
+              <div className="space-y-3">
+                {d.links.map((l) => (
+                  <Card key={l.link_id}>
+                    <div className="grid sm:grid-cols-2 gap-3 mb-2">
+                      {[['Emergency record', l.from], ['Known record', l.to]].map(([label, p]) => p && (
+                        <div key={label} className="border border-mist rounded-field p-3">
+                          <p className="text-sm text-slate-soft">{label}</p>
+                          <Link className="font-bold underline underline-offset-4" to={`/patients/${p.patient_id}`}>{p.name}</Link>
+                          <p className="text-sm font-mono">{p.mrn}</p>
+                        </div>
+                      ))}
+                    </div>
+                    {l.status === 'suspected' && can('identity_links:resolve') ? (
+                      <div className="flex flex-wrap gap-2">
+                        <Button busy={busy} onClick={() => resolve(l, 'confirmed')}>Same person</Button>
+                        <Button variant="secondary" busy={busy} onClick={() => resolve(l, 'disputed')}>Different people</Button>
+                      </div>
+                    ) : <StateChip state={LINK_STATE[l.status]?.[0] ?? 'held'} detail={LINK_STATE[l.status]?.[1] ?? l.status} />}
+                  </Card>
+                ))}
+              </div>
+            )}
+          </Loaded>
+        </div>
+      )}
     </>
   )
 }

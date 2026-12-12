@@ -8,14 +8,16 @@ import '@fontsource/atkinson-hyperlegible-next/800.css'
 import '@fontsource/atkinson-hyperlegible-mono/500.css'
 import './index.css'
 import App from './App.jsx'
-import { HospitalProvider } from './lib/store.jsx'
+import { AppProvider } from './lib/store.jsx'
+
+try { if (localStorage.getItem('sijil-hc') === '1') document.documentElement.classList.add('hc') } catch {}
 
 createRoot(document.getElementById('root')).render(
-  <HospitalProvider>
+  <AppProvider>
     <HashRouter>
       <App />
     </HashRouter>
-  </HospitalProvider>
+  </AppProvider>
 )
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
